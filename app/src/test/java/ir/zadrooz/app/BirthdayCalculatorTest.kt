@@ -3,19 +3,25 @@ package ir.zadrooz.app
 import ir.zadrooz.app.calendar.BirthdayCalculator
 import ir.zadrooz.app.calendar.BirthdayCalendarBasis
 import ir.zadrooz.app.calendar.BirthdayPerson
+import ir.zadrooz.app.calendar.CalendarYearSystem
 import ir.zadrooz.app.calendar.LeapDayPolicy
+import ir.zadrooz.app.calendar.PersianFormat
 import ir.zadrooz.app.calendar.RelationCategory
 import ir.zadrooz.app.calendar.SameDayMatchKind
 import ir.zadrooz.app.calendar.ShahanshahiCalendar
 import ir.zadrooz.app.calendar.ShahanshahiDate
 import ir.zadrooz.app.data.BirthdayJsonCodec
+import ir.zadrooz.app.data.BirthdayRepository
 import ir.zadrooz.app.data.SampleBirthdays
 import ir.zadrooz.app.data.ThemeMode
 import ir.zadrooz.app.data.ZadroozStoragePayload
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 import java.time.LocalDate
 
 class BirthdayCalculatorTest {
@@ -29,7 +35,6 @@ class BirthdayCalculatorTest {
             preferredCalendar = BirthdayCalendarBasis.SHAHANSHAHI
         )
 
-        // On 1 Dec 2026 (10 Azar 2585), upcoming 23 Esfand 2585 is 14 March 2027, while Gregorian is 13 March 2027
         val summary2585 = BirthdayCalculator.summarize(sara, today = LocalDate.of(2026, 12, 1))
         assertEquals(ShahanshahiDate(2585, 12, 23), summary2585.nextShahanshahiDate)
         assertEquals(LocalDate.of(2027, 3, 14), summary2585.nextShahanshahiAsGregorian)
@@ -37,7 +42,6 @@ class BirthdayCalculatorTest {
         assertEquals(1L, summary2585.leapShiftDays)
         assertFalse(summary2585.isSameDayThisCycle)
 
-        // On 1 Dec 2027 (10 Azar 2586), 2028 is Gregorian leap year -> 23 Esfand 2586 is 13 March 2028!
         val summary2586 = BirthdayCalculator.summarize(sara, today = LocalDate.of(2027, 12, 1))
         assertEquals(ShahanshahiDate(2586, 12, 23), summary2586.nextShahanshahiDate)
         assertEquals(LocalDate.of(2028, 3, 13), summary2586.nextShahanshahiAsGregorian)
@@ -54,22 +58,18 @@ class BirthdayCalculatorTest {
             yearsCount = 6
         )
         assertEquals(6, forecast.size)
-        // 2583 -> 13 March 2025 (shift 0)
         assertEquals(LocalDate.of(2025, 3, 13), forecast[0].solarFallsOnGregorian)
         assertEquals(0L, forecast[0].shiftDays)
-        // 2584 -> 14 March 2026 (shift +1)
         assertEquals(LocalDate.of(2026, 3, 14), forecast[1].solarFallsOnGregorian)
         assertEquals(1L, forecast[1].shiftDays)
-        // 2585 -> 14 March 2027 (shift +1)
         assertEquals(LocalDate.of(2027, 3, 14), forecast[2].solarFallsOnGregorian)
         assertEquals(1L, forecast[2].shiftDays)
-        // 2586 -> 13 March 2028 (shift 0)
         assertEquals(LocalDate.of(2028, 3, 13), forecast[3].solarFallsOnGregorian)
         assertEquals(0L, forecast[3].shiftDays)
     }
 
     @Test
-    fun `same-day matcher detects exact twins, same upcoming celebration day, and calendar matches`() {
+    fun `same-day matcher returns ALL applicable match kinds`() {
         val today = LocalDate.of(2026, 12, 1)
         val personSolar23Esfand = BirthdayPerson(
             id = "a",
@@ -95,11 +95,13 @@ class BirthdayCalculatorTest {
 
         val matches = BirthdayCalculator.findSameDayMatches(summaries)
         assertTrue(matches.any { it.kind == SameDayMatchKind.EXACT_BIRTH_DATE && it.personA.id == "a" && it.personB.id == "c" })
+        assertTrue(matches.any { it.kind == SameDayMatchKind.SAME_UPCOMING_DAY && it.personA.id == "a" && it.personB.id == "c" })
         assertTrue(matches.any { it.kind == SameDayMatchKind.SAME_UPCOMING_DAY && it.personA.id == "a" && it.personB.id == "b" })
+        assertTrue(matches.any { it.kind == SameDayMatchKind.SAME_SHAHANSHAHI_DAY && it.personA.id == "a" && it.personB.id == "b" })
     }
 
     @Test
-    fun `leap-day birthdays on 30 Esfand and 29 Feb resolve safely in non-leap years`() {
+    fun `leap-day birthday 30 Esfand with AFTER_DAY does not inflate turning age by 1`() {
         val esfand30Birth = ShahanshahiCalendar.toGregorian(ShahanshahiDate(2583, 12, 30))
         val pBefore = BirthdayPerson(
             id = "e1",
@@ -114,13 +116,28 @@ class BirthdayCalculatorTest {
 
         assertEquals(ShahanshahiDate(2585, 12, 29), sBefore.nextShahanshahiDate)
         assertEquals(ShahanshahiDate(2586, 1, 1), sAfter.nextShahanshahiDate)
+        assertEquals(2, sBefore.turningAgeShahanshahi)
+        assertEquals(2, sAfter.turningAgeShahanshahi)
     }
 
     @Test
-    fun `json codec round-trips payload with persian text and special characters`() {
+    fun `sample birthdays do not crash when executed on 30 Esfand of a leap year`() {
+        val esfand30Of2583 = LocalDate.of(2025, 3, 20)
+        assertEquals(ShahanshahiDate(2583, 12, 30), ShahanshahiCalendar.fromGregorian(esfand30Of2583))
+        val samples = SampleBirthdays.create(esfand30Of2583)
+        assertTrue(samples.isNotEmpty())
+        assertTrue(samples.any { it.id == "sample-amir" })
+    }
+
+    @Test
+    fun `json codec round-trips payload including calendarSystem and reminder settings`() {
         val payload = ZadroozStoragePayload(
             themeMode = ThemeMode.LIGHT,
-            sampleInitialized = true,
+            calendarSystem = CalendarYearSystem.SOLAR_HIJRI,
+            sampleInitialized = false,
+            reminderEnabled = true,
+            reminderHour = 8,
+            reminderMinute = 30,
             people = listOf(
                 BirthdayPerson(
                     id = "p1",
@@ -139,27 +156,76 @@ class BirthdayCalculatorTest {
         assertEquals(payload, decoded)
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun `json codec rejects object missing people array`() {
+        BirthdayJsonCodec.decode("""{"themeMode":"DARK"}""")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `json codec rejects unescaped control character in string`() {
+        BirthdayJsonCodec.decode("{\"people\":[{\"id\":\"1\",\"name\":\"a\nb\"}]}")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `json codec rejects truncated unicode escape`() {
+        BirthdayJsonCodec.decode("""{"people":[{"id":"\u00"}]}""")
+    }
+
+    @Test
+    fun `json codec reports skipped invalid records`() {
+        val raw = """
+            {
+              "people": [
+                {"id": "ok", "name": "سارا", "birthGregorian": "2000-03-13"},
+                {"id": "bad", "name": "", "birthGregorian": "invalid-date"}
+              ]
+            }
+        """.trimIndent()
+        val report = BirthdayJsonCodec.decodeWithReport(raw)
+        assertEquals(2, report.totalPeopleInFile)
+        assertEquals(1, report.skippedCount)
+        assertEquals(1, report.payload.people.size)
+    }
+
+    @Test
+    fun `repository backs up corrupted file and reports warning instead of silent wipe`() {
+        val tempDir = Files.createTempDirectory("zadrooz-repo-test").toFile()
+        try {
+            val dataFile = File(tempDir, "zadrooz_birthdays_v1.json")
+            dataFile.writeText("{corrupted-json", Charsets.UTF_8)
+
+            val repo = BirthdayRepository(tempDir, useEncryption = false)
+            val result = repo.load()
+
+            assertNotNull(result.corruptedBackupFileName)
+            assertNotNull(result.loadErrorMessage)
+            val backupFile = File(tempDir, result.corruptedBackupFileName!!)
+            assertTrue(backupFile.exists())
+            assertEquals("{corrupted-json", backupFile.readText(Charsets.UTF_8))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
     @Test
     fun `december 31 and january 1 boundary dates compute accurate 1-day leap shift`() {
-        val newYearBirth = LocalDate.of(2000, 1, 1) // 11 Dey 2558 (1378 was leap!)
+        val newYearBirth = LocalDate.of(2000, 1, 1)
         val forecast = BirthdayCalculator.forecastMultiYearShifts(
             birthGregorian = newYearBirth,
             startShahanshahiYear = 2583,
             yearsCount = 6
         )
-        // 11 Dey 2583 falls on 2024-12-31 (because 2024 was Gregorian leap year!) vs Jan 1 2025 -> -1 day shift!
         assertEquals(LocalDate.of(2024, 12, 31), forecast[0].solarFallsOnGregorian)
         assertEquals(LocalDate.of(2025, 1, 1), forecast[0].nearestGregorianBirthday)
         assertEquals(-1L, forecast[0].shiftDays)
     }
 
     @Test
-    fun `sample birthdays include today celebrant and same-day matches`() {
-        val today = LocalDate.of(2026, 12, 1)
-        val samples = SampleBirthdays.create(today)
-        val summaries = samples.map { BirthdayCalculator.summarize(it, today) }
-        assertTrue(summaries.any { it.isTodayAnyCalendar })
-        val matches = BirthdayCalculator.findSameDayMatches(summaries)
-        assertTrue(matches.isNotEmpty())
+    fun `search normalization handles Arabic and Persian letters uniformly`() {
+        assertEquals(
+            PersianFormat.normalizeForSearch("كيان يوسفي"),
+            PersianFormat.normalizeForSearch("کیان یوسفی")
+        )
+        assertEquals("1405", PersianFormat.normalizeForSearch("۱۴۰۵"))
     }
 }

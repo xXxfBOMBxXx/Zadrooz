@@ -50,11 +50,43 @@ object PersianFormat {
         }
     }
 
-    fun shahanshahiMonthName(month: Int): String = shahanshahiMonths[month - 1]
+    /**
+     * Normalizes Arabic/Persian character variants, diacritics, half-spaces, and digits
+     * for consistent Persian search matching.
+     */
+    fun normalizeForSearch(text: String): String {
+        val sb = StringBuilder(text.length)
+        for (ch in text) {
+            when (ch) {
+                'ي', 'ى', 'ئ' -> sb.append('ی')
+                'ك' -> sb.append('ک')
+                'ة', 'ۀ' -> sb.append('ه')
+                'أ', 'إ', 'ٱ' -> sb.append('ا')
+                'ؤ' -> sb.append('و')
+                '\u200C', '\u200D', '\u200E', '\u200F', 'ـ' -> sb.append(' ')
+                in '\u064B'..'\u065F', '\u0670' -> Unit // strip Arabic diacritics
+                in '۰'..'۹' -> sb.append(('0'.code + (ch.code - '۰'.code)).toChar())
+                in '٠'..'٩' -> sb.append(('0'.code + (ch.code - '٠'.code)).toChar())
+                else -> sb.append(ch.lowercaseChar())
+            }
+        }
+        return sb.toString().replace(Regex("\\s+"), " ").trim()
+    }
 
-    fun gregorianMonthNameFa(month: Int): String = gregorianMonthsPersian[month - 1]
+    fun shahanshahiMonthName(month: Int): String {
+        require(month in 1..12) { "Month must be in 1..12, got $month" }
+        return shahanshahiMonths[month - 1]
+    }
 
-    fun gregorianMonthShortEn(month: Int): String = gregorianMonthsEnglishShort[month - 1]
+    fun gregorianMonthNameFa(month: Int): String {
+        require(month in 1..12) { "Month must be in 1..12, got $month" }
+        return gregorianMonthsPersian[month - 1]
+    }
+
+    fun gregorianMonthShortEn(month: Int): String {
+        require(month in 1..12) { "Month must be in 1..12, got $month" }
+        return gregorianMonthsEnglishShort[month - 1]
+    }
 
     fun weekdayPersian(dayOfWeek: DayOfWeek): String = when (dayOfWeek) {
         DayOfWeek.SATURDAY -> "شنبه"
@@ -70,11 +102,17 @@ object PersianFormat {
         in 1..3 -> "بهار"
         in 4..6 -> "تابستان"
         in 7..9 -> "پاییز"
-        else -> "زمستان"
+        in 10..12 -> "زمستان"
+        else -> throw IllegalArgumentException("Month must be in 1..12, got $month")
     }
 
-    fun formatShahanshahi(date: ShahanshahiDate, includeWeekday: Boolean = false): String {
-        val core = "${toPersianDigits(date.day)} ${shahanshahiMonthName(date.month)} ${toPersianDigits(date.year)}"
+    fun formatShahanshahi(
+        date: ShahanshahiDate,
+        includeWeekday: Boolean = false,
+        calendarSystem: CalendarYearSystem = CalendarYearSystem.SHAHANSHAHI
+    ): String {
+        val displayYr = date.displayYear(calendarSystem)
+        val core = "${toPersianDigits(date.day)} ${shahanshahiMonthName(date.month)} ${toPersianDigits(displayYr)}"
         if (!includeWeekday) return core
         val weekday = weekdayPersian(ShahanshahiCalendar.toGregorian(date).dayOfWeek)
         return "$weekday، $core"

@@ -3,28 +3,43 @@ package ir.zadrooz.app.data
 import android.content.Context
 import ir.zadrooz.app.calendar.BirthdayCalendarBasis
 import ir.zadrooz.app.calendar.BirthdayPerson
+import ir.zadrooz.app.calendar.CalendarYearSystem
 import ir.zadrooz.app.calendar.LeapDayPolicy
 import ir.zadrooz.app.calendar.RelationCategory
 import ir.zadrooz.app.calendar.ShahanshahiCalendar
+import ir.zadrooz.app.calendar.ShahanshahiDate
 import java.io.File
+import java.io.FileOutputStream
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 object SampleBirthdays {
 
     fun create(today: LocalDate = LocalDate.now()): List<BirthdayPerson> {
         val todaySh = ShahanshahiCalendar.fromGregorian(today)
+        val sampleYear = (todaySh.year - 26).coerceAtLeast(2520)
+        // Guard against 30 Esfand in a leap year when (year - 26) is not a leap year
+        val safeDay = if (todaySh.month == 12 &&
+            todaySh.day == 30 &&
+            !ShahanshahiCalendar.isShahanshahiLeapYear(sampleYear)
+        ) {
+            29
+        } else {
+            todaySh.day
+        }
         val birthdayToday = ShahanshahiCalendar.toGregorian(
-            ir.zadrooz.app.calendar.ShahanshahiDate(
-                year = (todaySh.year - 26).coerceAtLeast(2520),
+            ShahanshahiDate(
+                year = sampleYear,
                 month = todaySh.month,
-                day = todaySh.day
+                day = safeDay
             )
         )
         return listOf(
             BirthdayPerson(
                 id = "sample-sara",
                 name = "سارا بهرامی",
-                birthGregorian = LocalDate.of(2000, 3, 13), // ۲۳ اسفند ۲۵۵۸
+                birthGregorian = LocalDate.of(2000, 3, 13), // ۲۳ اسفند ۲۵۵۸ / ۱۳۷۸
                 preferredCalendar = BirthdayCalendarBasis.SHAHANSHAHI,
                 leapDayPolicy = LeapDayPolicy.BEFORE_DAY,
                 relation = RelationCategory.FRIEND,
@@ -34,7 +49,7 @@ object SampleBirthdays {
             BirthdayPerson(
                 id = "sample-kian",
                 name = "کیان رضایی",
-                birthGregorian = LocalDate.of(2025, 3, 13), // ۲۳ اسفند ۲۵۸۳ در سال تولد هم‌روز بوده!
+                birthGregorian = LocalDate.of(2025, 3, 13), // ۲۳ اسفند ۲۵۸۳ / ۱۴۰۳
                 preferredCalendar = BirthdayCalendarBasis.GREGORIAN,
                 leapDayPolicy = LeapDayPolicy.BEFORE_DAY,
                 relation = RelationCategory.FAMILY,
@@ -44,7 +59,7 @@ object SampleBirthdays {
             BirthdayPerson(
                 id = "sample-mahsa",
                 name = "مهسا فرهادی",
-                birthGregorian = LocalDate.of(2006, 3, 14), // ۲۳ اسفند ۲۵۶۴
+                birthGregorian = LocalDate.of(2006, 3, 14), // ۲۳ اسفند ۲۵۶۴ / ۱۳۸۴
                 preferredCalendar = BirthdayCalendarBasis.SHAHANSHAHI,
                 leapDayPolicy = LeapDayPolicy.BEFORE_DAY,
                 relation = RelationCategory.COLLEAGUE,
@@ -58,44 +73,89 @@ object SampleBirthdays {
                 preferredCalendar = BirthdayCalendarBasis.SHAHANSHAHI,
                 leapDayPolicy = LeapDayPolicy.BEFORE_DAY,
                 relation = RelationCategory.SPECIAL,
-                notes = "نمونه تولد امروز",
+                notes = if (todaySh.month == 12 && todaySh.day == 30 && safeDay == 29) {
+                    "نمونه نزدیک به امروز (کبیسه)"
+                } else {
+                    "نمونه تولد امروز"
+                },
                 avatarColorIndex = 3
             )
         )
     }
 }
 
-class BirthdayRepository(private val storageDir: File) {
+data class RepositoryLoadResult(
+    val payload: ZadroozStoragePayload,
+    val corruptedBackupFileName: String? = null,
+    val loadErrorMessage: String? = null
+)
+
+class BirthdayRepository(
+    private val storageDir: File,
+    private val useEncryption: Boolean = false
+) {
 
     private val dataFile = File(storageDir, "zadrooz_birthdays_v1.json")
 
-    constructor(context: Context) : this(context.filesDir)
+    constructor(context: Context) : this(context.filesDir, useEncryption = true)
 
-    fun load(): ZadroozStoragePayload {
+    fun load(): RepositoryLoadResult {
         if (!dataFile.exists()) {
             val initial = ZadroozStoragePayload(
                 themeMode = ThemeMode.DARK,
+                calendarSystem = CalendarYearSystem.SHAHANSHAHI,
                 sampleInitialized = true,
                 people = SampleBirthdays.create()
             )
             save(initial)
-            return initial
+            return RepositoryLoadResult(payload = initial)
         }
         return runCatching {
-            val text = dataFile.readText(Charsets.UTF_8)
-            BirthdayJsonCodec.decode(text)
-        }.getOrElse {
-            ZadroozStoragePayload()
+            val rawDisk = dataFile.readText(Charsets.UTF_8)
+            val json = if (useEncryption) ZadroozCrypto.decryptIfNeeded(rawDisk) else rawDisk
+            val decoded = BirthdayJsonCodec.decode(json)
+            RepositoryLoadResult(payload = decoded)
+        }.getOrElse { error ->
+            val backupName = backupCorruptedFile()
+            RepositoryLoadResult(
+                payload = ZadroozStoragePayload(
+                    themeMode = ThemeMode.DARK,
+                    calendarSystem = CalendarYearSystem.SHAHANSHAHI,
+                    sampleInitialized = true,
+                    people = emptyList()
+                ),
+                corruptedBackupFileName = backupName,
+                loadErrorMessage = "فایل ذخیره محلی آسیب دیده بود. نسخه پشتیبان در «$backupName» ذخیره شد تا اطلاعات شما از بین نرود (${error.message ?: "خطای خواندن"})."
+            )
         }
     }
 
     fun save(payload: ZadroozStoragePayload) {
         if (!storageDir.exists()) storageDir.mkdirs()
+        val encoded = BirthdayJsonCodec.encode(payload)
+        val contentToWrite = if (useEncryption) ZadroozCrypto.encryptIfAvailable(encoded) else encoded
         val tempFile = File(storageDir, "zadrooz_birthdays_v1.tmp")
-        tempFile.writeText(BirthdayJsonCodec.encode(payload), Charsets.UTF_8)
+        FileOutputStream(tempFile).use { fos ->
+            fos.write(contentToWrite.toByteArray(Charsets.UTF_8))
+            fos.flush()
+            runCatching { fos.fd.sync() }
+        }
         if (!tempFile.renameTo(dataFile)) {
-            dataFile.writeText(tempFile.readText(Charsets.UTF_8), Charsets.UTF_8)
+            FileOutputStream(dataFile).use { fos ->
+                fos.write(contentToWrite.toByteArray(Charsets.UTF_8))
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
             tempFile.delete()
         }
+    }
+
+    private fun backupCorruptedFile(): String {
+        val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
+        val backupFile = File(storageDir, "zadrooz_birthdays_corrupted_$stamp.json")
+        runCatching {
+            dataFile.copyTo(backupFile, overwrite = true)
+        }
+        return backupFile.name
     }
 }

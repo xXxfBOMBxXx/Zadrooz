@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,17 +43,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import ir.zadrooz.app.R
 import ir.zadrooz.app.calendar.BirthdayCalculator
 import ir.zadrooz.app.calendar.BirthdayCalendarBasis
 import ir.zadrooz.app.calendar.BirthdayPerson
+import ir.zadrooz.app.calendar.CalendarYearSystem
 import ir.zadrooz.app.calendar.LeapDayPolicy
 import ir.zadrooz.app.calendar.PersianFormat
 import ir.zadrooz.app.calendar.RelationCategory
@@ -63,6 +69,7 @@ import ir.zadrooz.app.ui.components.StatusPill
 import ir.zadrooz.app.ui.theme.LocalZadroozPalette
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,6 +77,7 @@ fun AddEditPersonSheet(
     editingPerson: BirthdayPerson?,
     allPeople: List<BirthdayPerson>,
     todayGregorian: LocalDate,
+    calendarSystem: CalendarYearSystem,
     onDismiss: () -> Unit,
     onSave: (
         existingId: String?,
@@ -84,36 +92,45 @@ fun AddEditPersonSheet(
 ) {
     val palette = LocalZadroozPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val personKey = editingPerson?.id ?: "new"
 
     val initialGreg = editingPerson?.birthGregorian ?: LocalDate.of(2000, 3, 13)
     val initialShah = ShahanshahiCalendar.fromGregorian(initialGreg)
+    val todayShah = remember(todayGregorian) { ShahanshahiCalendar.fromGregorian(todayGregorian) }
 
-    var name by remember(editingPerson) { mutableStateOf(editingPerson?.name.orEmpty()) }
-    var notes by remember(editingPerson) { mutableStateOf(editingPerson?.notes.orEmpty()) }
-    var relation by remember(editingPerson) { mutableStateOf(editingPerson?.relation ?: RelationCategory.FRIEND) }
-    var preferredCal by remember(editingPerson) {
-        mutableStateOf(editingPerson?.preferredCalendar ?: BirthdayCalendarBasis.SHAHANSHAHI)
+    var name by rememberSaveable(personKey) { mutableStateOf(editingPerson?.name.orEmpty()) }
+    var notes by rememberSaveable(personKey) { mutableStateOf(editingPerson?.notes.orEmpty()) }
+    var relationName by rememberSaveable(personKey) {
+        mutableStateOf((editingPerson?.relation ?: RelationCategory.FRIEND).name)
     }
-    var leapPolicy by remember(editingPerson) {
-        mutableStateOf(editingPerson?.leapDayPolicy ?: LeapDayPolicy.BEFORE_DAY)
+    var preferredCalName by rememberSaveable(personKey) {
+        mutableStateOf((editingPerson?.preferredCalendar ?: BirthdayCalendarBasis.SHAHANSHAHI).name)
     }
-    var avatarColorIndex by remember(editingPerson) {
+    var leapPolicyName by rememberSaveable(personKey) {
+        mutableStateOf((editingPerson?.leapDayPolicy ?: LeapDayPolicy.BEFORE_DAY).name)
+    }
+    var avatarColorIndex by rememberSaveable(personKey) {
         mutableIntStateOf(editingPerson?.avatarColorIndex ?: (allPeople.size % palette.avatarGradients.size))
     }
 
-    var inputByShahanshahi by remember {
+    var inputByShahanshahi by rememberSaveable(personKey) {
         mutableStateOf(editingPerson?.preferredCalendar != BirthdayCalendarBasis.GREGORIAN)
     }
-    var shahYear by remember(editingPerson) { mutableIntStateOf(initialShah.year) }
-    var shahMonth by remember(editingPerson) { mutableIntStateOf(initialShah.month) }
-    var shahDay by remember(editingPerson) { mutableIntStateOf(initialShah.day) }
+    var shahYear by rememberSaveable(personKey) { mutableIntStateOf(initialShah.year) }
+    var shahMonth by rememberSaveable(personKey) { mutableIntStateOf(initialShah.month) }
+    var shahDay by rememberSaveable(personKey) { mutableIntStateOf(initialShah.day) }
 
-    var gregYear by remember(editingPerson) { mutableIntStateOf(initialGreg.year) }
-    var gregMonth by remember(editingPerson) { mutableIntStateOf(initialGreg.monthValue) }
-    var gregDay by remember(editingPerson) { mutableIntStateOf(initialGreg.dayOfMonth) }
+    var gregYear by rememberSaveable(personKey) { mutableIntStateOf(initialGreg.year) }
+    var gregMonth by rememberSaveable(personKey) { mutableIntStateOf(initialGreg.monthValue) }
+    var gregDay by rememberSaveable(personKey) { mutableIntStateOf(initialGreg.dayOfMonth) }
+
+    val relation = RelationCategory.entries.firstOrNull { it.name == relationName } ?: RelationCategory.FRIEND
+    val preferredCal = BirthdayCalendarBasis.entries.firstOrNull { it.name == preferredCalName } ?: BirthdayCalendarBasis.SHAHANSHAHI
+    val leapPolicy = LeapDayPolicy.entries.firstOrNull { it.name == leapPolicyName } ?: LeapDayPolicy.BEFORE_DAY
 
     val currentShah = ShahanshahiDate(shahYear, shahMonth, shahDay)
     val currentGreg = LocalDate.of(gregYear, gregMonth, gregDay)
+    val isFutureDate = currentGreg.isAfter(todayGregorian)
 
     val sameDayPeers = remember(currentGreg, allPeople, editingPerson) {
         allPeople.filter { p ->
@@ -133,6 +150,7 @@ fun AddEditPersonSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -159,7 +177,6 @@ fun AddEditPersonSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Avatar Color Dots + Relation Chips
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -171,7 +188,7 @@ fun AddEditPersonSheet(
                         val selected = idx == avatarColorIndex
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(Brush.linearGradient(listOf(start, end)))
                                 .border(
@@ -198,26 +215,26 @@ fun AddEditPersonSheet(
                         color = if (selected) palette.goldContainer else palette.bgCardElevated,
                         border = BorderStroke(1.dp, if (selected) palette.gold else palette.borderSubtle),
                         modifier = Modifier
+                            .heightIn(min = 40.dp)
                             .clip(RoundedCornerShape(50))
-                            .clickable { relation = cat }
+                            .clickable { relationName = cat.name }
                     ) {
                         Text(
                             text = "${cat.emoji} ${cat.labelFa}",
                             style = MaterialTheme.typography.labelMedium,
                             color = if (selected) palette.gold else palette.textSecondary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                         )
                     }
                 }
             }
 
-            // Input Calendar Mode Toggle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ToggleChoiceBox(
-                    text = "☀️ ورود تاریخ به شمسی شاهنشاهی",
+                    text = "☀️ ورود به ${calendarSystem.shortLabelFa}",
                     selected = inputByShahanshahi,
                     accent = palette.turquoise,
                     container = palette.turquoiseContainer,
@@ -225,7 +242,7 @@ fun AddEditPersonSheet(
                     modifier = Modifier.weight(1f)
                 )
                 ToggleChoiceBox(
-                    text = "🌍 ورود تاریخ به میلادی",
+                    text = "🌍 ورود به میلادی",
                     selected = !inputByShahanshahi,
                     accent = palette.sapphire,
                     container = palette.sapphireContainer,
@@ -236,23 +253,26 @@ fun AddEditPersonSheet(
 
             if (inputByShahanshahi) {
                 PersianCalendarDateSelector(
-                    title = "تاریخ تولد شمسی شاهنشاهی",
+                    title = "تاریخ تولد ${calendarSystem.shortLabelFa}",
                     isShahanshahi = true,
                     year = shahYear,
                     month = shahMonth,
                     day = shahDay,
-                    minYear = 2480,
-                    maxYear = ShahanshahiCalendar.fromGregorian(todayGregorian).year,
+                    minYear = ShahanshahiCalendar.PICKER_MIN_SHAHANSHAHI_YEAR,
+                    maxYear = todayShah.year,
                     accentColor = palette.turquoise,
                     accentContainer = palette.turquoiseContainer,
+                    calendarSystem = calendarSystem,
                     onDateChanged = { y, m, d ->
-                        shahYear = y
-                        shahMonth = m
-                        shahDay = d
                         val g = ShahanshahiCalendar.toGregorian(ShahanshahiDate(y, m, d))
-                        gregYear = g.year
-                        gregMonth = g.monthValue
-                        gregDay = g.dayOfMonth
+                        val clampedG = if (g.isAfter(todayGregorian)) todayGregorian else g
+                        val clampedS = ShahanshahiCalendar.fromGregorian(clampedG)
+                        shahYear = clampedS.year
+                        shahMonth = clampedS.month
+                        shahDay = clampedS.day
+                        gregYear = clampedG.year
+                        gregMonth = clampedG.monthValue
+                        gregDay = clampedG.dayOfMonth
                     }
                 )
             } else {
@@ -262,15 +282,18 @@ fun AddEditPersonSheet(
                     year = gregYear,
                     month = gregMonth,
                     day = gregDay,
-                    minYear = 1900,
+                    minYear = ShahanshahiCalendar.PICKER_MIN_GREGORIAN_YEAR,
                     maxYear = todayGregorian.year,
                     accentColor = palette.sapphire,
                     accentContainer = palette.sapphireContainer,
+                    calendarSystem = calendarSystem,
                     onDateChanged = { y, m, d ->
-                        gregYear = y
-                        gregMonth = m
-                        gregDay = d
-                        val s = ShahanshahiCalendar.fromGregorian(LocalDate.of(y, m, d))
+                        val g = LocalDate.of(y, m, d)
+                        val clampedG = if (g.isAfter(todayGregorian)) todayGregorian else g
+                        val s = ShahanshahiCalendar.fromGregorian(clampedG)
+                        gregYear = clampedG.year
+                        gregMonth = clampedG.monthValue
+                        gregDay = clampedG.dayOfMonth
                         shahYear = s.year
                         shahMonth = s.month
                         shahDay = s.day
@@ -278,7 +301,14 @@ fun AddEditPersonSheet(
                 )
             }
 
-            // Live Twin Preview Box
+            if (isFutureDate) {
+                Text(
+                    text = "تاریخ تولد نمی‌تواند در آینده باشد.",
+                    color = palette.rose,
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = palette.bgCardElevated,
@@ -294,7 +324,7 @@ fun AddEditPersonSheet(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "☀️ ${PersianFormat.formatShahanshahi(currentShah, includeWeekday = true)}",
+                        text = "☀️ ${PersianFormat.formatShahanshahi(currentShah, includeWeekday = true, calendarSystem = calendarSystem)}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.turquoise
                     )
@@ -314,7 +344,6 @@ fun AddEditPersonSheet(
                 }
             }
 
-            // Preferred Calendar Basis
             Text(
                 text = "مبنای اصلی یادآوری و شمارش معکوس:",
                 style = MaterialTheme.typography.labelMedium,
@@ -325,18 +354,18 @@ fun AddEditPersonSheet(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 BirthdayCalendarBasis.entries.forEach { basis ->
+                    val label = if (basis == BirthdayCalendarBasis.SHAHANSHAHI) calendarSystem.shortLabelFa else basis.shortLabelFa
                     ToggleChoiceBox(
-                        text = basis.shortLabelFa,
+                        text = label,
                         selected = preferredCal == basis,
                         accent = palette.gold,
                         container = palette.goldContainer,
-                        onClick = { preferredCal = basis },
+                        onClick = { preferredCalName = basis.name },
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            // Leap-Day Policy (shown prominently if born on 30 Esfand or 29 Feb)
             if ((shahMonth == 12 && shahDay == 30) || (gregMonth == 2 && gregDay == 29)) {
                 Text(
                     text = "تولد در روز کبیسه (۳۰ اسفند / ۲۹ فوریه) — در سال غیرکبیسه:",
@@ -353,7 +382,7 @@ fun AddEditPersonSheet(
                             selected = leapPolicy == policy,
                             accent = palette.amber,
                             container = palette.amberContainer,
-                            onClick = { leapPolicy = policy },
+                            onClick = { leapPolicyName = policy.name },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -378,15 +407,17 @@ fun AddEditPersonSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 18.dp),
+                    .padding(bottom = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
                     onClick = onDismiss,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
                 ) {
-                    Text("انصراف", color = palette.textMuted)
+                    Text(stringResource(R.string.action_cancel), color = palette.textMuted)
                 }
                 Button(
                     onClick = {
@@ -401,16 +432,18 @@ fun AddEditPersonSheet(
                             avatarColorIndex
                         )
                     },
-                    enabled = name.isNotBlank(),
+                    enabled = name.isNotBlank() && !isFutureDate,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = palette.turquoise,
                         contentColor = Color(0xFF061B1A)
                     ),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1.4f)
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .heightIn(min = 48.dp)
                 ) {
                     Text(
-                        text = if (editingPerson == null) "ذخیره تولد" else "ذخیره تغییرات",
+                        text = if (editingPerson == null) stringResource(R.string.action_save) else stringResource(R.string.action_save_changes),
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -425,13 +458,14 @@ fun PersonDetailSheet(
     person: BirthdayPerson,
     allPeople: List<BirthdayPerson>,
     todayGregorian: LocalDate,
+    calendarSystem: CalendarYearSystem,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     val palette = LocalZadroozPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable(person.id) { mutableStateOf(false) }
 
     val summary = remember(person, todayGregorian) {
         BirthdayCalculator.summarize(person, todayGregorian)
@@ -450,8 +484,8 @@ fun PersonDetailSheet(
     val allSummaries = remember(allPeople, todayGregorian) {
         allPeople.map { BirthdayCalculator.summarize(it, todayGregorian) }
     }
-    val personMatches = remember(allSummaries, person) {
-        BirthdayCalculator.findSameDayMatches(allSummaries).filter {
+    val personMatches = remember(allSummaries, person, calendarSystem) {
+        BirthdayCalculator.findSameDayMatches(allSummaries, calendarSystem).filter {
             it.personA.id == person.id || it.personB.id == person.id
         }
     }
@@ -490,7 +524,6 @@ fun PersonDetailSheet(
                 }
             }
 
-            // Birth Identity Box
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = palette.bgCardElevated,
@@ -505,7 +538,7 @@ fun PersonDetailSheet(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "☀️ ${PersianFormat.formatShahanshahi(summary.birthShahanshahi, includeWeekday = true)}",
+                        text = "☀️ ${PersianFormat.formatShahanshahi(summary.birthShahanshahi, includeWeekday = true, calendarSystem = calendarSystem)}",
                         style = MaterialTheme.typography.bodyLarge,
                         color = palette.turquoise
                     )
@@ -522,7 +555,6 @@ fun PersonDetailSheet(
                 }
             }
 
-            // Upcoming Cycle Comparison
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = if (summary.isSameDayThisCycle) palette.turquoiseContainer else palette.amberContainer,
@@ -537,18 +569,18 @@ fun PersonDetailSheet(
                         text = if (summary.isSameDayThisCycle) {
                             "✅ در دوره پیش‌رو هر دو تقویم دقیقاً در یک روز می‌افتند"
                         } else {
-                            "⚡ جابه‌جایی کبیسه در دوره پیش‌رو (${PersianFormat.toPersianDigits(kotlin.math.abs(summary.leapShiftDays))} روز اختلاف)"
+                            "⚡ جابه‌جایی کبیسه در دوره پیش‌رو (${PersianFormat.toPersianDigits(abs(summary.leapShiftDays))} روز اختلاف)"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         color = if (summary.isSameDayThisCycle) palette.turquoise else palette.amber
                     )
                     Text(
-                        text = "• تولد شمسی شاهنشاهی: ${PersianFormat.formatShahanshahi(summary.nextShahanshahiDate)} ← ${PersianFormat.formatGregorianPersian(summary.nextShahanshahiAsGregorian)} (${PersianFormat.formatCountdown(summary.daysUntilShahanshahi)})",
+                        text = "• تولد ${calendarSystem.shortLabelFa}: ${PersianFormat.formatShahanshahi(summary.nextShahanshahiDate, calendarSystem = calendarSystem)} ← ${PersianFormat.formatGregorianPersian(summary.nextShahanshahiAsGregorian)} (${PersianFormat.formatCountdown(summary.daysUntilShahanshahi)})",
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.textPrimary
                     )
                     Text(
-                        text = "• تولد میلادی: ${PersianFormat.formatGregorianPersian(summary.nextGregorianDate)} ← ${PersianFormat.formatShahanshahi(summary.nextGregorianAsShahanshahi)} (${PersianFormat.formatCountdown(summary.daysUntilGregorian)})",
+                        text = "• تولد میلادی: ${PersianFormat.formatGregorianPersian(summary.nextGregorianDate)} ← ${PersianFormat.formatShahanshahi(summary.nextGregorianAsShahanshahi, calendarSystem = calendarSystem)} (${PersianFormat.formatCountdown(summary.daysUntilGregorian)})",
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.textPrimary
                     )
@@ -595,7 +627,6 @@ fun PersonDetailSheet(
                 }
             }
 
-            // 10-Year Leap Shift Forecast
             Text(
                 text = "پیش‌بینی ۱۰ سال آینده (هم‌زمانی یا جابه‌جایی ۱ روزه):",
                 style = MaterialTheme.typography.titleMedium,
@@ -615,7 +646,7 @@ fun PersonDetailSheet(
                         ) {
                             Column {
                                 Text(
-                                    text = PersianFormat.formatShahanshahi(point.solarBirthday),
+                                    text = PersianFormat.formatShahanshahi(point.solarBirthday, calendarSystem = calendarSystem),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = palette.textPrimary,
                                     fontWeight = FontWeight.Medium
@@ -648,18 +679,20 @@ fun PersonDetailSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp, bottom = 18.dp),
+                    .padding(top = 6.dp, bottom = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
                     onClick = { showDeleteConfirm = true },
                     border = BorderStroke(1.dp, palette.rose),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Rounded.Delete, contentDescription = null, tint = palette.rose, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("حذف", color = palette.rose)
+                    Text(stringResource(R.string.action_delete), color = palette.rose)
                 }
                 Button(
                     onClick = onEdit,
@@ -668,11 +701,13 @@ fun PersonDetailSheet(
                         contentColor = Color(0xFF061B1A)
                     ),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1.4f)
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("ویرایش", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.action_edit), fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -689,12 +724,12 @@ fun PersonDetailSheet(
                     showDeleteConfirm = false
                     onDelete()
                 }) {
-                    Text("حذف", color = palette.rose)
+                    Text(stringResource(R.string.action_delete), color = palette.rose)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("انصراف", color = palette.textMuted)
+                    Text(stringResource(R.string.action_cancel), color = palette.textMuted)
                 }
             }
         )
@@ -716,15 +751,18 @@ private fun ToggleChoiceBox(
         color = if (selected) container else palette.bgCardElevated,
         border = BorderStroke(1.dp, if (selected) accent else palette.borderSubtle),
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {
-        Text(
-            text = text,
-            color = if (selected) accent else palette.textSecondary,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = text,
+                color = if (selected) accent else palette.textSecondary,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+            )
+        }
     }
 }

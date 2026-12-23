@@ -58,7 +58,9 @@ object BirthdayCalculator {
             nextShahAsGreg = ShahanshahiCalendar.toGregorian(nextShahDate)
         }
         val daysUntilShah = ChronoUnit.DAYS.between(today, nextShahAsGreg)
-        val turningAgeShah = (nextShahDate.year - birthShah.year).coerceAtLeast(0)
+        // Use targetShahYear (not nextShahDate.year) so 30 Esfand + AFTER_DAY resolving to 1 Farvardin
+        // of the following year does not inflate the turning age by +1.
+        val turningAgeShah = (targetShahYear - birthShah.year).coerceAtLeast(0)
 
         // Next Gregorian birthday
         var targetGregYear = today.year
@@ -69,7 +71,7 @@ object BirthdayCalculator {
         }
         val nextGregAsShah = ShahanshahiCalendar.fromGregorian(nextGregDate)
         val daysUntilGreg = ChronoUnit.DAYS.between(today, nextGregDate)
-        val turningAgeGreg = (nextGregDate.year - person.birthGregorian.year).coerceAtLeast(0)
+        val turningAgeGreg = (targetGregYear - person.birthGregorian.year).coerceAtLeast(0)
 
         val (primaryNextDate, primaryDaysUntil, primaryTurningAge) = when (person.preferredCalendar) {
             BirthdayCalendarBasis.SHAHANSHAHI ->
@@ -86,8 +88,6 @@ object BirthdayCalculator {
                 }
         }
 
-        // Compare nextShahAsGreg against the nearest Gregorian anniversary around that exact Solar date
-        // so that Dec 31 / Jan 1 boundary dates still compute the true ±1..2 day leap shift.
         val correspondingGreg = findNearestGregorianAnniversary(
             birthGregorian = person.birthGregorian,
             aroundGregorianDate = nextShahAsGreg,
@@ -130,8 +130,11 @@ object BirthdayCalculator {
         leapDayPolicy: LeapDayPolicy = LeapDayPolicy.BEFORE_DAY
     ): List<YearlyShiftPoint> {
         val birthShah = ShahanshahiCalendar.fromGregorian(birthGregorian)
-        return (0 until yearsCount).map { offset ->
+        return (0 until yearsCount).mapNotNull { offset ->
             val shYear = startShahanshahiYear + offset
+            if (shYear !in ShahanshahiCalendar.MIN_SHAHANSHAHI_YEAR until ShahanshahiCalendar.MAX_SHAHANSHAHI_YEAR) {
+                return@mapNotNull null
+            }
             val solarBirthday = resolveShahanshahiOccurrence(birthShah, shYear, leapDayPolicy)
             val solarAsGreg = ShahanshahiCalendar.toGregorian(solarBirthday)
             val nearestGreg = findNearestGregorianAnniversary(birthGregorian, solarAsGreg, leapDayPolicy)
@@ -150,8 +153,13 @@ object BirthdayCalculator {
         }
     }
 
+    /**
+     * Returns ALL applicable same-day match relationships between every pair of people
+     * (instead of hiding lower-priority matches behind a single `when` branch).
+     */
     fun findSameDayMatches(
-        summaries: List<BirthdayOccurrenceSummary>
+        summaries: List<BirthdayOccurrenceSummary>,
+        calendarSystem: CalendarYearSystem = CalendarYearSystem.SHAHANSHAHI
     ): List<SameDayMatch> {
         val matches = mutableListOf<SameDayMatch>()
         for (i in summaries.indices) {
@@ -161,44 +169,47 @@ object BirthdayCalculator {
                 val pa = a.person
                 val pb = b.person
 
-                when {
-                    pa.birthGregorian == pb.birthGregorian -> {
-                        matches += SameDayMatch(
-                            personA = pa,
-                            personB = pb,
-                            kind = SameDayMatchKind.EXACT_BIRTH_DATE,
-                            descriptionFa = "${pa.name} و ${pb.name} دقیقاً در یک روز متولد شده‌اند (${PersianFormat.formatShahanshahi(a.birthShahanshahi)} ⟷ ${PersianFormat.formatGregorianPersian(pa.birthGregorian)})."
-                        )
-                    }
+                if (pa.birthGregorian == pb.birthGregorian) {
+                    matches += SameDayMatch(
+                        personA = pa,
+                        personB = pb,
+                        kind = SameDayMatchKind.EXACT_BIRTH_DATE,
+                        descriptionFa = "${pa.name} و ${pb.name} دقیقاً در یک روز متولد شده‌اند (${PersianFormat.formatShahanshahi(a.birthShahanshahi, calendarSystem = calendarSystem)} ⟷ ${PersianFormat.formatGregorianPersian(pa.birthGregorian)})."
+                    )
+                }
 
-                    a.primaryNextDate == b.primaryNextDate -> {
-                        matches += SameDayMatch(
-                            personA = pa,
-                            personB = pb,
-                            kind = SameDayMatchKind.SAME_UPCOMING_DAY,
-                            descriptionFa = "تولد بعدی ${pa.name} و ${pb.name} در یک روز می‌افتد: ${PersianFormat.formatShahanshahi(ShahanshahiCalendar.fromGregorian(a.primaryNextDate))} (${PersianFormat.formatGregorianPersian(a.primaryNextDate)})."
-                        )
-                    }
+                if (a.primaryNextDate == b.primaryNextDate) {
+                    val nextSh = ShahanshahiCalendar.fromGregorian(a.primaryNextDate)
+                    matches += SameDayMatch(
+                        personA = pa,
+                        personB = pb,
+                        kind = SameDayMatchKind.SAME_UPCOMING_DAY,
+                        descriptionFa = "تولد بعدی ${pa.name} و ${pb.name} در یک روز می‌افتد: ${PersianFormat.formatShahanshahi(nextSh, calendarSystem = calendarSystem)} (${PersianFormat.formatGregorianPersian(a.primaryNextDate)})."
+                    )
+                }
 
-                    a.birthShahanshahi.month == b.birthShahanshahi.month &&
-                        a.birthShahanshahi.day == b.birthShahanshahi.day -> {
-                        matches += SameDayMatch(
-                            personA = pa,
-                            personB = pb,
-                            kind = SameDayMatchKind.SAME_SHAHANSHAHI_DAY,
-                            descriptionFa = "${pa.name} و ${pb.name} هر دو متولد ${PersianFormat.formatShahanshahiDayMonth(a.birthShahanshahi.month, a.birthShahanshahi.day)} هستند."
-                        )
-                    }
+                if (a.birthShahanshahi.month == b.birthShahanshahi.month &&
+                    a.birthShahanshahi.day == b.birthShahanshahi.day &&
+                    pa.birthGregorian != pb.birthGregorian
+                ) {
+                    matches += SameDayMatch(
+                        personA = pa,
+                        personB = pb,
+                        kind = SameDayMatchKind.SAME_SHAHANSHAHI_DAY,
+                        descriptionFa = "${pa.name} و ${pb.name} هر دو متولد ${PersianFormat.formatShahanshahiDayMonth(a.birthShahanshahi.month, a.birthShahanshahi.day)} هستند."
+                    )
+                }
 
-                    pa.birthGregorian.monthValue == pb.birthGregorian.monthValue &&
-                        pa.birthGregorian.dayOfMonth == pb.birthGregorian.dayOfMonth -> {
-                        matches += SameDayMatch(
-                            personA = pa,
-                            personB = pb,
-                            kind = SameDayMatchKind.SAME_GREGORIAN_DAY,
-                            descriptionFa = "${pa.name} و ${pb.name} هر دو متولد ${PersianFormat.formatGregorianDayMonthPersian(pa.birthGregorian.monthValue, pa.birthGregorian.dayOfMonth)} هستند."
-                        )
-                    }
+                if (pa.birthGregorian.monthValue == pb.birthGregorian.monthValue &&
+                    pa.birthGregorian.dayOfMonth == pb.birthGregorian.dayOfMonth &&
+                    pa.birthGregorian != pb.birthGregorian
+                ) {
+                    matches += SameDayMatch(
+                        personA = pa,
+                        personB = pb,
+                        kind = SameDayMatchKind.SAME_GREGORIAN_DAY,
+                        descriptionFa = "${pa.name} و ${pb.name} هر دو متولد ${PersianFormat.formatGregorianDayMonthPersian(pa.birthGregorian.monthValue, pa.birthGregorian.dayOfMonth)} هستند."
+                    )
                 }
             }
         }

@@ -1,3 +1,34 @@
 <resources>
     <string name="app_name">زادروز</string>
+    <string name="tab_birthdays">تولدها</string>
+    <string name="tab_converter">تبدیل و هم‌روزی</string>
+    <string name="tab_calendar_settings">تقویم و تنظیمات</string>
+    <string name="title_birthdays">زادروز</string>
+    <string name="title_converter">تبدیل تاریخ و هم‌روزی کبیسه</string>
+    <string name="title_calendar_settings">نمای سال و تنظیمات</string>
+    <string name="cd_add_birthday">افزودن تولد</string>
+    <string name="cd_close">بستن</string>
+    <string name="cd_clear_search">پاک کردن جستجو</string>
+    <string name="cd_sort">مرتب‌سازی</string>
+    <string name="cd_swap_direction">جابه‌جایی جهت</string>
+    <string name="cd_google_account">حساب گوگل</string>
+    <string name="action_close">بستن</string>
+    <string name="action_cancel">انصراف</string>
+    <string name="action_save">ذخیره تولد</string>
+    <string name="action_save_changes">ذخیره تغییرات</string>
+    <string name="action_delete">حذف</string>
+    <string name="action_edit">ویرایش</string>
+    <string name="action_today">امروز</string>
+    <string name="action_show_all">نمایش همه</string>
+    <string name="action_add_first">افزودن اولین تولد</string>
+    <string name="action_sign_in_google">ورود با گوگل</string>
+    <string name="action_sign_out">خروج از حساب</string>
+    <string name="action_export_file">ذخیره فایل JSON</string>
+    <string name="action_import_file">انتخاب فایل JSON</string>
+    <string name="action_copy_json">کپی متن JSON</string>
+    <string name="action_paste_json">جای‌گذاری JSON</string>
+    <string name="notification_channel_name">یادآور تولدهای زادروز</string>
+    <string name="notification_channel_desc">اعلان روزانه برای یادآوری تولدهای امروز در تقویم خورشیدی، شاهنشاهی و میلادی</string>
+    <string name="google_setup_title">راه‌اندازی ورود با گوگل</string>
+    <string name="google_setup_body">برای فعال‌سازی ورود با حساب گوگل، شناسه OAuth Web Client را از Google Cloud Console دریافت کنید و در فایل local.properties با کلید زیر قرار دهید:\n\nGOOGLE_WEB_CLIENT_ID=your-id.apps.googleusercontent.com\n\nیا در گیت‌هاب آن را به‌عنوان Secret با نام GOOGLE_WEB_CLIENT_ID تعریف کنید و برنامه را دوباره بسازید.</string>
 </resources>

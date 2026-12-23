@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,28 +35,33 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import ir.zadrooz.app.R
 import ir.zadrooz.app.calendar.BirthdayCalculator
+import ir.zadrooz.app.calendar.CalendarYearSystem
 import ir.zadrooz.app.calendar.LeapDayPolicy
 import ir.zadrooz.app.calendar.PersianFormat
 import ir.zadrooz.app.calendar.ShahanshahiCalendar
 import ir.zadrooz.app.calendar.ShahanshahiDate
 import ir.zadrooz.app.data.ZadroozUiState
+import ir.zadrooz.app.ui.components.CalendarSystemSegmentedToggle
 import ir.zadrooz.app.ui.components.PersianCalendarDateSelector
 import ir.zadrooz.app.ui.components.StatusPill
 import ir.zadrooz.app.ui.theme.LocalZadroozPalette
-import java.time.LocalDate
 import kotlin.math.abs
 
 @Composable
 fun ConverterScreen(
     uiState: ZadroozUiState,
+    onSelectCalendarSystem: (CalendarYearSystem) -> Unit,
     onUpdateFromShahanshahi: (year: Int, month: Int, day: Int) -> Unit,
     onUpdateFromGregorian: (year: Int, month: Int, day: Int) -> Unit,
     onSetToday: () -> Unit,
@@ -65,14 +71,15 @@ fun ConverterScreen(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalZadroozPalette.current
-    var inputModeShahanshahi by remember { mutableStateOf(true) }
+    var inputModeShahanshahi by rememberSaveable { mutableStateOf(true) }
+    val calSystem = uiState.calendarSystem
 
     val selectedShah = uiState.converterShahanshahiDate
     val selectedGreg = uiState.converterGregorianDate
     val shiftForecast = remember(selectedGreg, selectedShah.year) {
         BirthdayCalculator.forecastMultiYearShifts(
             birthGregorian = selectedGreg,
-            startShahanshahiYear = (selectedShah.year - 2).coerceAtLeast(2500),
+            startShahanshahiYear = (selectedShah.year - 2).coerceAtLeast(ShahanshahiCalendar.PICKER_MIN_SHAHANSHAHI_YEAR),
             yearsCount = 10,
             leapDayPolicy = LeapDayPolicy.BEFORE_DAY
         )
@@ -82,9 +89,16 @@ fun ConverterScreen(
         modifier = modifier
             .fillMaxSize()
             .background(palette.bgDeep),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item(key = "calendar-system-toggle") {
+            CalendarSystemSegmentedToggle(
+                selectedSystem = calSystem,
+                onSelectSystem = onSelectCalendarSystem
+            )
+        }
+
         item(key = "converter-card") {
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -105,25 +119,24 @@ fun ConverterScreen(
                                 color = palette.textPrimary
                             )
                             Text(
-                                text = "شمسی شاهنشاهی (۲۵۸۵) ⟷ میلادی",
+                                text = "${calSystem.shortLabelFa} (${PersianFormat.toPersianDigits(calSystem.displayYear(uiState.todayShahanshahi.year))}) ⟷ میلادی",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = palette.textMuted
                             )
                         }
                         TextButton(onClick = onSetToday) {
-                            Text("امروز", color = palette.gold, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.action_today), color = palette.gold, fontWeight = FontWeight.Bold)
                         }
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Direction toggle tabs
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         DirectionButton(
-                            text = "☀️ ورود شمسی شاهنشاهی",
+                            text = "☀️ ورود ${calSystem.shortLabelFa}",
                             selected = inputModeShahanshahi,
                             accent = palette.turquoise,
                             container = palette.turquoiseContainer,
@@ -142,7 +155,6 @@ fun ConverterScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Quick 23 Esfand leap-shift presets
                     Text(
                         text = "آزمایش سریع جابه‌جایی ۲۳ اسفند (۱۳ / ۱۴ مارچ):",
                         style = MaterialTheme.typography.labelMedium,
@@ -158,6 +170,7 @@ fun ConverterScreen(
                         listOf(2583, 2584, 2585, 2586).forEach { shYr ->
                             val g = ShahanshahiCalendar.toGregorian(ShahanshahiDate(shYr, 12, 23))
                             val active = selectedShah == ShahanshahiDate(shYr, 12, 23)
+                            val displayYr = calSystem.displayYear(shYr)
                             Surface(
                                 shape = RoundedCornerShape(50),
                                 color = if (active) palette.goldContainer else palette.bgCardElevated,
@@ -166,6 +179,7 @@ fun ConverterScreen(
                                     if (active) palette.gold else palette.borderSubtle
                                 ),
                                 modifier = Modifier
+                                    .heightIn(min = 40.dp)
                                     .clip(RoundedCornerShape(50))
                                     .clickable {
                                         inputModeShahanshahi = true
@@ -173,10 +187,10 @@ fun ConverterScreen(
                                     }
                             ) {
                                 Text(
-                                    text = "۲۳ اسفند ${PersianFormat.toPersianDigits(shYr)} (${PersianFormat.toPersianDigits(g.dayOfMonth)} مارچ)",
+                                    text = "۲۳ اسفند ${PersianFormat.toPersianDigits(displayYr)} (${PersianFormat.toPersianDigits(g.dayOfMonth)} مارچ)",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (active) palette.gold else palette.textSecondary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                 )
                             }
                         }
@@ -186,15 +200,16 @@ fun ConverterScreen(
 
                     if (inputModeShahanshahi) {
                         PersianCalendarDateSelector(
-                            title = "تاریخ شمسی شاهنشاهی را وارد کنید",
+                            title = "تاریخ ${calSystem.shortLabelFa} را وارد کنید",
                             isShahanshahi = true,
                             year = uiState.converterShahYear,
                             month = uiState.converterShahMonth,
                             day = uiState.converterShahDay,
-                            minYear = 2480,
-                            maxYear = 2630,
+                            minYear = ShahanshahiCalendar.PICKER_MIN_SHAHANSHAHI_YEAR,
+                            maxYear = ShahanshahiCalendar.PICKER_MAX_SHAHANSHAHI_YEAR,
                             accentColor = palette.turquoise,
                             accentContainer = palette.turquoiseContainer,
+                            calendarSystem = calSystem,
                             onDateChanged = onUpdateFromShahanshahi
                         )
                     } else {
@@ -204,10 +219,11 @@ fun ConverterScreen(
                             year = uiState.converterGregYear,
                             month = uiState.converterGregMonth,
                             day = uiState.converterGregDay,
-                            minYear = 1900,
-                            maxYear = 2050,
+                            minYear = ShahanshahiCalendar.PICKER_MIN_GREGORIAN_YEAR,
+                            maxYear = ShahanshahiCalendar.PICKER_MAX_GREGORIAN_YEAR,
                             accentColor = palette.sapphire,
                             accentContainer = palette.sapphireContainer,
+                            calendarSystem = calSystem,
                             onDateChanged = onUpdateFromGregorian
                         )
                     }
@@ -223,16 +239,17 @@ fun ConverterScreen(
                             color = palette.bgCardElevated,
                             border = BorderStroke(1.dp, palette.borderSubtle),
                             modifier = Modifier
+                                .heightIn(min = 44.dp)
                                 .clip(RoundedCornerShape(50))
                                 .clickable { inputModeShahanshahi = !inputModeShahanshahi }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.SwapVert,
-                                    contentDescription = "جابه‌جایی جهت",
+                                    contentDescription = stringResource(R.string.cd_swap_direction),
                                     tint = palette.gold,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -248,19 +265,23 @@ fun ConverterScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Live Converted Twin Output Box
-                    val outputTitle = if (inputModeShahanshahi) "نتیجه دقیق میلادی" else "نتیجه دقیق شمسی شاهنشاهی"
+                    val otherSystem = if (calSystem == CalendarYearSystem.SHAHANSHAHI) {
+                        CalendarYearSystem.SOLAR_HIJRI
+                    } else {
+                        CalendarYearSystem.SHAHANSHAHI
+                    }
+                    val outputTitle = if (inputModeShahanshahi) "نتیجه دقیق میلادی" else "نتیجه دقیق ${calSystem.shortLabelFa}"
                     val outputAccent = if (inputModeShahanshahi) palette.sapphire else palette.turquoise
                     val outputContainer = if (inputModeShahanshahi) palette.sapphireContainer else palette.turquoiseContainer
                     val primaryResult = if (inputModeShahanshahi) {
                         PersianFormat.formatGregorianPersian(selectedGreg, includeWeekday = true)
                     } else {
-                        PersianFormat.formatShahanshahi(selectedShah, includeWeekday = true)
+                        PersianFormat.formatShahanshahi(selectedShah, includeWeekday = true, calendarSystem = calSystem)
                     }
                     val secondaryResult = if (inputModeShahanshahi) {
-                        "${PersianFormat.formatGregorianEnglishShort(selectedGreg)} • معادل شاهنشاهی: ${PersianFormat.formatShahanshahi(selectedShah)}"
+                        "${PersianFormat.formatGregorianEnglishShort(selectedGreg)} • معادل ${otherSystem.shortLabelFa}: ${PersianFormat.formatShahanshahi(selectedShah, calendarSystem = otherSystem)}"
                     } else {
-                        "معادل میلادی: ${PersianFormat.formatGregorianPersian(selectedGreg)} (${PersianFormat.formatGregorianEnglishShort(selectedGreg)})"
+                        "معادل ${otherSystem.shortLabelFa}: ${PersianFormat.formatShahanshahi(selectedShah, calendarSystem = otherSystem)} • ${PersianFormat.formatGregorianEnglishShort(selectedGreg)}"
                     }
 
                     Surface(
@@ -294,7 +315,6 @@ fun ConverterScreen(
             }
         }
 
-        // Section 2: Same-Day Equivalence Checker ("یکی حسابشون کنه و بفهمه که تو یک روزن")
         item(key = "same-day-checker") {
             SameDayComparisonCard(
                 uiState = uiState,
@@ -304,7 +324,6 @@ fun ConverterScreen(
             )
         }
 
-        // Section 3: Multi-Year Leap-Shift Explorer
         item(key = "multi-year-shift") {
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -326,7 +345,7 @@ fun ConverterScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    shiftForecast.forEachIndexed { idx, point ->
+                    shiftForecast.forEach { point ->
                         val isCurrentFocus = point.shahanshahiYear == selectedShah.year
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -343,7 +362,7 @@ fun ConverterScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1.2f)) {
                                     Text(
-                                        text = PersianFormat.formatShahanshahi(point.solarBirthday),
+                                        text = PersianFormat.formatShahanshahi(point.solarBirthday, calendarSystem = calSystem),
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = if (isCurrentFocus) FontWeight.Bold else FontWeight.Medium,
                                         color = palette.textPrimary
@@ -384,9 +403,6 @@ fun ConverterScreen(
                                 }
                             }
                         }
-                        if (idx == shiftForecast.lastIndex) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                        }
                     }
                 }
             }
@@ -409,16 +425,23 @@ private fun DirectionButton(
         color = if (selected) container else palette.bgCardElevated,
         border = BorderStroke(1.dp, if (selected) accent else palette.borderSubtle),
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
-        Text(
-            text = text,
-            color = if (selected) accent else palette.textSecondary,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = text,
+                color = if (selected) accent else palette.textSecondary,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -430,6 +453,7 @@ private fun SameDayComparisonCard(
     onSyncCompareBToA: () -> Unit
 ) {
     val palette = LocalZadroozPalette.current
+    val calSystem = uiState.calendarSystem
     val dateA = uiState.compareADate
     val dateB = uiState.compareBDate
     val diff = uiState.compareDayDifference
@@ -478,15 +502,16 @@ private fun SameDayComparisonCard(
             Spacer(modifier = Modifier.height(12.dp))
 
             PersianCalendarDateSelector(
-                title = "تاریخ اول (شمسی شاهنشاهی)",
+                title = "تاریخ اول (${calSystem.shortLabelFa})",
                 isShahanshahi = true,
                 year = uiState.compareAShahYear,
                 month = uiState.compareAShahMonth,
                 day = uiState.compareAShahDay,
-                minYear = 2480,
-                maxYear = 2630,
+                minYear = ShahanshahiCalendar.PICKER_MIN_SHAHANSHAHI_YEAR,
+                maxYear = ShahanshahiCalendar.PICKER_MAX_SHAHANSHAHI_YEAR,
                 accentColor = palette.turquoise,
                 accentContainer = palette.turquoiseContainer,
+                calendarSystem = calSystem,
                 onDateChanged = onUpdateCompareA
             )
 
@@ -498,10 +523,11 @@ private fun SameDayComparisonCard(
                 year = uiState.compareBGregYear,
                 month = uiState.compareBGregMonth,
                 day = uiState.compareBGregDay,
-                minYear = 1900,
-                maxYear = 2050,
+                minYear = ShahanshahiCalendar.PICKER_MIN_GREGORIAN_YEAR,
+                maxYear = ShahanshahiCalendar.PICKER_MAX_GREGORIAN_YEAR,
                 accentColor = palette.sapphire,
                 accentContainer = palette.sapphireContainer,
+                calendarSystem = calSystem,
                 onDateChanged = onUpdateCompareB
             )
 
@@ -541,8 +567,8 @@ private fun SameDayComparisonCard(
                     val shA = ShahanshahiDate(uiState.compareAShahYear, uiState.compareAShahMonth, uiState.compareAShahDay)
                     val shB = ShahanshahiCalendar.fromGregorian(dateB)
                     Text(
-                        text = "• ${PersianFormat.formatShahanshahi(shA)} دقیقاً برابر با ${PersianFormat.formatGregorianPersian(dateA)} است.\n" +
-                            "• ${PersianFormat.formatGregorianPersian(dateB)} دقیقاً برابر با ${PersianFormat.formatShahanshahi(shB)} است.",
+                        text = "• ${PersianFormat.formatShahanshahi(shA, calendarSystem = calSystem)} دقیقاً برابر با ${PersianFormat.formatGregorianPersian(dateA)} است.\n" +
+                            "• ${PersianFormat.formatGregorianPersian(dateB)} دقیقاً برابر با ${PersianFormat.formatShahanshahi(shB, calendarSystem = calSystem)} است.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.textSecondary
                     )
@@ -554,7 +580,8 @@ private fun SameDayComparisonCard(
                                 containerColor = palette.gold,
                                 contentColor = Color(0xFF0B1020)
                             ),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text("هم‌تراز کردن تاریخ دوم با معادل دقیق", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         }

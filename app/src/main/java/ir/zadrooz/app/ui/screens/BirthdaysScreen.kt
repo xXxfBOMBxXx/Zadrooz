@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -47,12 +50,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ir.zadrooz.app.R
 import ir.zadrooz.app.calendar.BirthdayCalendarBasis
 import ir.zadrooz.app.calendar.BirthdayOccurrenceSummary
 import ir.zadrooz.app.calendar.BirthdayPerson
+import ir.zadrooz.app.calendar.CalendarYearSystem
 import ir.zadrooz.app.calendar.PersianFormat
 import ir.zadrooz.app.calendar.SameDayMatch
 import ir.zadrooz.app.calendar.ShahanshahiCalendar
@@ -63,6 +69,7 @@ import ir.zadrooz.app.ui.components.PersonAvatar
 import ir.zadrooz.app.ui.components.ShamsehOrnamentCanvas
 import ir.zadrooz.app.ui.components.StatusPill
 import ir.zadrooz.app.ui.theme.LocalZadroozPalette
+import kotlin.math.abs
 
 @Composable
 fun BirthdaysScreen(
@@ -70,7 +77,9 @@ fun BirthdaysScreen(
     onSearchChange: (String) -> Unit,
     onFilterChange: (BirthdayFilter) -> Unit,
     onSortChange: (BirthdaySort) -> Unit,
+    onToggleCalendarSystem: () -> Unit,
     onDismissBanner: () -> Unit,
+    onDismissCorruptedWarning: () -> Unit,
     onPersonClick: (BirthdayPerson) -> Unit,
     onAddClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -80,6 +89,15 @@ fun BirthdaysScreen(
     val todaysBirthdays = remember(uiState.summaries) {
         uiState.summaries.filter { it.isTodayAnyCalendar }
     }
+    val thisMonthCount = remember(uiState.summaries, uiState.todayShahanshahi) {
+        uiState.summaries.count { it.birthShahanshahi.month == uiState.todayShahanshahi.month }
+    }
+    val leapShiftedCount = remember(uiState.summaries) {
+        uiState.summaries.count { !it.isSameDayThisCycle }
+    }
+    val sameDayPeerCount = remember(uiState.sameDayMatches) {
+        uiState.sameDayMatches.flatMap { listOf(it.personA.id, it.personB.id) }.toSet().size
+    }
     val hasSamples = remember(uiState.people) {
         uiState.people.any { it.id.startsWith("sample-") }
     }
@@ -88,17 +106,70 @@ fun BirthdaysScreen(
         modifier = modifier
             .fillMaxSize()
             .background(palette.bgDeep),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (uiState.corruptedBackupWarning != null) {
+            item(key = "corrupted-warning") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.roseContainer,
+                    border = BorderStroke(1.dp, palette.rose.copy(alpha = 0.6f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = palette.rose,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = uiState.corruptedBackupWarning,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onDismissCorruptedWarning, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.cd_close),
+                                tint = palette.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "today-hero") {
-            TodayHeroBanner(uiState = uiState)
+            TodayHeroBanner(
+                uiState = uiState,
+                onToggleCalendarSystem = onToggleCalendarSystem
+            )
+        }
+
+        item(key = "stats-strip") {
+            StatsSummaryRow(
+                totalCount = uiState.people.size,
+                thisMonthCount = thisMonthCount,
+                sameDayCount = sameDayPeerCount,
+                leapShiftedCount = leapShiftedCount,
+                onFilterClick = onFilterChange
+            )
         }
 
         if (todaysBirthdays.isNotEmpty()) {
             item(key = "today-celebration") {
                 TodayCelebrationCard(
                     celebrants = todaysBirthdays,
+                    calendarSystem = uiState.calendarSystem,
                     onPersonClick = onPersonClick
                 )
             }
@@ -123,7 +194,7 @@ fun BirthdaysScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
@@ -132,12 +203,12 @@ fun BirthdaysScreen(
                             color = palette.textSecondary,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = onDismissBanner, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = onDismissBanner, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "بستن",
+                                contentDescription = stringResource(R.string.cd_close),
                                 tint = palette.textMuted,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -179,6 +250,7 @@ fun BirthdaysScreen(
                 }
                 BirthdayPersonCard(
                     summary = summary,
+                    calendarSystem = uiState.calendarSystem,
                     hasSameDayPeer = hasSameDayPeer,
                     onClick = { onPersonClick(summary.person) }
                 )
@@ -188,17 +260,26 @@ fun BirthdaysScreen(
 }
 
 @Composable
-private fun TodayHeroBanner(uiState: ZadroozUiState) {
+private fun TodayHeroBanner(
+    uiState: ZadroozUiState,
+    onToggleCalendarSystem: () -> Unit
+) {
     val palette = LocalZadroozPalette.current
     val shah = uiState.todayShahanshahi
     val greg = uiState.todayGregorian
+    val calSystem = uiState.calendarSystem
     val isShahLeap = ShahanshahiCalendar.isShahanshahiLeapYear(shah.year)
     val season = PersianFormat.seasonOfShahanshahiMonth(shah.month)
+    val otherSystem = if (calSystem == CalendarYearSystem.SHAHANSHAHI) {
+        CalendarYearSystem.SOLAR_HIJRI
+    } else {
+        CalendarYearSystem.SHAHANSHAHI
+    }
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(26.dp),
         color = palette.bgCard,
-        border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.45f)),
+        border = BorderStroke(1.2.dp, palette.gold.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Box(
@@ -209,7 +290,7 @@ private fun TodayHeroBanner(uiState: ZadroozUiState) {
                         colors = listOf(
                             palette.bgCardElevated,
                             palette.bgCard,
-                            palette.turquoiseContainer.copy(alpha = 0.45f)
+                            palette.turquoiseContainer.copy(alpha = 0.55f)
                         )
                     )
                 )
@@ -225,41 +306,72 @@ private fun TodayHeroBanner(uiState: ZadroozUiState) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StatusPill(
-                        text = "تقویم خورشیدی شاهنشاهی",
+                        text = calSystem.eraBadgeFa,
                         containerColor = palette.goldContainer,
                         contentColor = palette.gold
                     )
-                    StatusPill(
-                        text = "$season • ${if (isShahLeap) "سال کبیسه (۳۶۶ روز)" else "سال عادی (۳۶۵ روز)"}",
-                        containerColor = palette.turquoiseContainer,
-                        contentColor = palette.turquoise
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = palette.bgCard.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, palette.gold.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onToggleCalendarSystem)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SwapHoriz,
+                                contentDescription = "تغییر مبنای سال",
+                                tint = palette.gold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = PersianFormat.toPersianDigits(otherSystem.displayYear(shah.year)),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.gold,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
-                    text = PersianFormat.formatShahanshahi(shah, includeWeekday = true),
+                    text = PersianFormat.formatShahanshahi(shah, includeWeekday = true, calendarSystem = calSystem),
                     style = MaterialTheme.typography.headlineMedium,
                     color = palette.textPrimary
                 )
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = "معادل میلادی: ${PersianFormat.formatGregorianPersian(greg)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.sapphire,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "(${PersianFormat.formatGregorianEnglishShort(greg)})",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.textMuted
+                    Column {
+                        Text(
+                            text = "معادل میلادی: ${PersianFormat.formatGregorianPersian(greg)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.sapphire,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "${PersianFormat.formatGregorianEnglishShort(greg)} • معادل ${otherSystem.shortLabelFa}: ${PersianFormat.toPersianDigits(otherSystem.displayYear(shah.year))}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textMuted
+                        )
+                    }
+                    StatusPill(
+                        text = "$season • ${if (isShahLeap) "کبیسه" else "عادی"}",
+                        containerColor = palette.turquoiseContainer,
+                        contentColor = palette.turquoise
                     )
                 }
             }
@@ -268,8 +380,90 @@ private fun TodayHeroBanner(uiState: ZadroozUiState) {
 }
 
 @Composable
+private fun StatsSummaryRow(
+    totalCount: Int,
+    thisMonthCount: Int,
+    sameDayCount: Int,
+    leapShiftedCount: Int,
+    onFilterClick: (BirthdayFilter) -> Unit
+) {
+    val palette = LocalZadroozPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        MiniStatCard(
+            label = "کل تولدها",
+            value = totalCount,
+            accent = palette.turquoise,
+            onClick = { onFilterClick(BirthdayFilter.ALL) },
+            modifier = Modifier.weight(1f)
+        )
+        MiniStatCard(
+            label = "این ماه",
+            value = thisMonthCount,
+            accent = palette.sapphire,
+            onClick = { onFilterClick(BirthdayFilter.ALL) },
+            modifier = Modifier.weight(1f)
+        )
+        MiniStatCard(
+            label = "هم‌روزها",
+            value = sameDayCount,
+            accent = palette.gold,
+            onClick = { onFilterClick(BirthdayFilter.SAME_DAY) },
+            modifier = Modifier.weight(1f)
+        )
+        MiniStatCard(
+            label = "کبیسه",
+            value = leapShiftedCount,
+            accent = palette.amber,
+            onClick = { onFilterClick(BirthdayFilter.LEAP_SHIFTED) },
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun MiniStatCard(
+    label: String,
+    value: Int,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalZadroozPalette.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = palette.bgCard,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f)),
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = PersianFormat.toPersianDigits(value),
+                style = MaterialTheme.typography.titleLarge,
+                color = accent,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textMuted,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 private fun TodayCelebrationCard(
     celebrants: List<BirthdayOccurrenceSummary>,
+    calendarSystem: CalendarYearSystem,
     onPersonClick: (BirthdayPerson) -> Unit
 ) {
     val palette = LocalZadroozPalette.current
@@ -298,15 +492,15 @@ private fun TodayCelebrationCard(
             celebrants.forEach { summary ->
                 val basisNote = when {
                     summary.daysUntilShahanshahi == 0L && summary.daysUntilGregorian == 0L ->
-                        "امروز هم‌زمان هم تولد شمسی شاهنشاهی و هم تولد میلادی اوست!"
+                        "امروز هم‌زمان هم تولد شمسی و هم تولد میلادی اوست!"
                     summary.daysUntilShahanshahi == 0L ->
-                        "امروز تولد شمسی شاهنشاهی (${PersianFormat.formatShahanshahi(summary.nextShahanshahiDate)}) اوست"
+                        "امروز تولد شمسی (${PersianFormat.formatShahanshahi(summary.nextShahanshahiDate, calendarSystem = calendarSystem)}) اوست"
                     else ->
                         "امروز تولد میلادی (${PersianFormat.formatGregorianPersian(summary.nextGregorianDate)}) اوست"
                 }
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = palette.bgCard.copy(alpha = 0.85f),
+                    color = palette.bgCard.copy(alpha = 0.9f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 6.dp)
@@ -321,7 +515,7 @@ private fun TodayCelebrationCard(
                             name = summary.person.name,
                             colorIndex = summary.person.avatarColorIndex,
                             badgeEmoji = "🎂",
-                            sizeDp = 42
+                            sizeDp = 44
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
@@ -370,9 +564,10 @@ private fun SameDayInsightCard(
                     color = palette.gold
                 )
                 Text(
-                    text = "نمایش هم‌روزها",
+                    text = "نمایش همه",
                     style = MaterialTheme.typography.labelMedium,
-                    color = palette.gold
+                    color = palette.gold,
+                    fontWeight = FontWeight.Bold
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
@@ -415,8 +610,12 @@ private fun SearchAndSortBar(
             },
             trailingIcon = {
                 if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "پاک کردن", tint = palette.textMuted)
+                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.cd_clear_search),
+                            tint = palette.textMuted
+                        )
                     }
                 }
             },
@@ -441,7 +640,7 @@ private fun SearchAndSortBar(
                 color = palette.bgCard,
                 border = BorderStroke(1.dp, palette.borderSubtle),
                 modifier = Modifier
-                    .height(54.dp)
+                    .heightIn(min = 56.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .clickable { sortExpanded = true }
             ) {
@@ -449,7 +648,11 @@ private fun SearchAndSortBar(
                     modifier = Modifier.padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "مرتب‌سازی", tint = palette.gold)
+                    Icon(
+                        Icons.AutoMirrored.Rounded.Sort,
+                        contentDescription = stringResource(R.string.cd_sort),
+                        tint = palette.gold
+                    )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = sortMode.labelFa,
@@ -521,6 +724,7 @@ private fun FilterChipsRow(
 @Composable
 private fun BirthdayPersonCard(
     summary: BirthdayOccurrenceSummary,
+    calendarSystem: CalendarYearSystem,
     hasSameDayPeer: Boolean,
     onClick: () -> Unit
 ) {
@@ -538,8 +742,14 @@ private fun BirthdayPersonCard(
         else -> palette.turquoise
     }
 
+    val basisBadgeText = when (person.preferredCalendar) {
+        BirthdayCalendarBasis.SHAHANSHAHI -> calendarSystem.shortLabelFa
+        BirthdayCalendarBasis.GREGORIAN -> "میلادی"
+        BirthdayCalendarBasis.BOTH -> "هر دو"
+    }
+
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = palette.bgCard,
         border = BorderStroke(
             width = if (summary.isTodayAnyCalendar) 1.5.dp else 1.dp,
@@ -547,7 +757,7 @@ private fun BirthdayPersonCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -574,14 +784,14 @@ private fun BirthdayPersonCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         StatusPill(
-                            text = person.preferredCalendar.shortLabelFa,
+                            text = basisBadgeText,
                             containerColor = palette.bgCardElevated,
                             contentColor = palette.textMuted
                         )
                     }
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = "${person.relation.labelFa} • ${PersianFormat.toPersianDigits(summary.completedYears)} ساله (تولد بعدی ${PersianFormat.toPersianDigits(summary.primaryTurningAge)} سالگی)",
+                        text = "${person.relation.labelFa} • ${PersianFormat.toPersianDigits(summary.completedYears)} ساله (بعدی: ${PersianFormat.toPersianDigits(summary.primaryTurningAge)} سالگی)",
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.textMuted
                     )
@@ -604,7 +814,6 @@ private fun BirthdayPersonCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Dual birth dates saved together
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = palette.bgCardElevated,
@@ -614,20 +823,16 @@ private fun BirthdayPersonCard(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    Text(
+                        text = "☀️ تولد ${calendarSystem.shortLabelFa}: ${PersianFormat.formatShahanshahi(summary.birthShahanshahi, calendarSystem = calendarSystem)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.turquoise,
+                        fontWeight = FontWeight.Medium
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "☀️ تولد شاهنشاهی: ${PersianFormat.formatShahanshahi(summary.birthShahanshahi)}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.turquoise,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "🌍 تولد میلادی: ${PersianFormat.formatGregorianPersian(person.birthGregorian)}",
@@ -646,11 +851,10 @@ private fun BirthdayPersonCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Next occurrence dual resolution + leap shift explanation
             val solarNextLine =
-                "شمسی بعدی: ${PersianFormat.formatShahanshahi(summary.nextShahanshahiDate)} ← ${PersianFormat.formatGregorianPersian(summary.nextShahanshahiAsGregorian)}"
+                "شمسی بعدی: ${PersianFormat.formatShahanshahi(summary.nextShahanshahiDate, calendarSystem = calendarSystem)} ← ${PersianFormat.formatGregorianPersian(summary.nextShahanshahiAsGregorian)}"
             val gregNextLine =
-                "میلادی بعدی: ${PersianFormat.formatGregorianPersian(summary.nextGregorianDate)} ← ${PersianFormat.formatShahanshahi(summary.nextGregorianAsShahanshahi)}"
+                "میلادی بعدی: ${PersianFormat.formatGregorianPersian(summary.nextGregorianDate)} ← ${PersianFormat.formatShahanshahi(summary.nextGregorianAsShahanshahi, calendarSystem = calendarSystem)}"
 
             Text(
                 text = solarNextLine,
@@ -679,7 +883,7 @@ private fun BirthdayPersonCard(
                         contentColor = palette.turquoise
                     )
                 } else {
-                    val absShift = kotlin.math.abs(summary.leapShiftDays)
+                    val absShift = abs(summary.leapShiftDays)
                     StatusPill(
                         text = "⚡ امسال ${PersianFormat.toPersianDigits(absShift)} روز اختلاف کبیسه",
                         containerColor = palette.amberContainer,
@@ -727,7 +931,7 @@ private fun EmptyBirthdaysState(
                 text = if (hasAnyPeople) {
                     "فیلتر یا عبارت جستجو را تغییر دهید."
                 } else {
-                    "تولد دوستان و خانواده را به شمسی شاهنشاهی یا میلادی اضافه کنید."
+                    "تولد دوستان و خانواده را به شمسی خورشیدی، شاهنشاهی یا میلادی اضافه کنید."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.textMuted
@@ -735,7 +939,7 @@ private fun EmptyBirthdaysState(
             Spacer(modifier = Modifier.height(10.dp))
             TextButton(onClick = if (hasAnyPeople) onResetFilter else onAddClick) {
                 Text(
-                    text = if (hasAnyPeople) "نمایش همه" else "افزودن اولین تولد",
+                    text = if (hasAnyPeople) stringResource(R.string.action_show_all) else stringResource(R.string.action_add_first),
                     color = palette.turquoise,
                     fontWeight = FontWeight.Bold
                 )

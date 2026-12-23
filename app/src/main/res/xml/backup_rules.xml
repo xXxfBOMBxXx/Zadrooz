@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="file" path="zadrooz_birthdays_v1.json" />
+    <exclude domain="sharedpref" path="zadrooz_account_prefs.xml" />
+    <exclude domain="sharedpref" path="zadrooz_reminder_prefs.xml" />
+</full-backup-content>

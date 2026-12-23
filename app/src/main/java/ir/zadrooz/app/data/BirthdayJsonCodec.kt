@@ -2,9 +2,11 @@ package ir.zadrooz.app.data
 
 import ir.zadrooz.app.calendar.BirthdayCalendarBasis
 import ir.zadrooz.app.calendar.BirthdayPerson
+import ir.zadrooz.app.calendar.CalendarYearSystem
 import ir.zadrooz.app.calendar.LeapDayPolicy
 import ir.zadrooz.app.calendar.RelationCategory
 import ir.zadrooz.app.calendar.ShahanshahiCalendar
+import ir.zadrooz.app.calendar.ShahanshahiDate
 import java.time.LocalDate
 
 enum class ThemeMode(val labelFa: String) {
@@ -15,21 +17,46 @@ enum class ThemeMode(val labelFa: String) {
 
 data class ZadroozStoragePayload(
     val themeMode: ThemeMode = ThemeMode.DARK,
-    val sampleInitialized: Boolean = true,
+    val calendarSystem: CalendarYearSystem = CalendarYearSystem.SHAHANSHAHI,
+    val sampleInitialized: Boolean = false,
+    val reminderEnabled: Boolean = false,
+    val reminderHour: Int = 9,
+    val reminderMinute: Int = 0,
     val people: List<BirthdayPerson> = emptyList()
 )
 
+data class JsonDecodeReport(
+    val payload: ZadroozStoragePayload,
+    val totalPeopleInFile: Int,
+    val skippedCount: Int
+)
+
+data class ImportReport(
+    val importedCount: Int,
+    val addedOrUpdatedCount: Int,
+    val skippedCount: Int,
+    val merged: Boolean,
+    val restoredTheme: ThemeMode?,
+    val restoredCalendarSystem: CalendarYearSystem?
+)
+
 /**
- * Dependency-free JSON codec for Zadrooz backup & persistence so that serialization
- * behaves identically on Android and pure-JVM unit tests.
+ * Dependency-free RFC 8259-compliant JSON codec for Zadrooz backup & persistence so that
+ * serialization behaves identically on Android and pure-JVM unit tests.
  */
 object BirthdayJsonCodec {
 
+    private const val CURRENT_SCHEMA_VERSION = 2
+
     fun encode(payload: ZadroozStoragePayload): String = buildString {
         append("{\n")
-        append("  \"version\": 1,\n")
+        append("  \"version\": $CURRENT_SCHEMA_VERSION,\n")
         append("  \"themeMode\": \"${payload.themeMode.name}\",\n")
+        append("  \"calendarSystem\": \"${payload.calendarSystem.name}\",\n")
         append("  \"sampleInitialized\": ${payload.sampleInitialized},\n")
+        append("  \"reminderEnabled\": ${payload.reminderEnabled},\n")
+        append("  \"reminderHour\": ${payload.reminderHour.coerceIn(0, 23)},\n")
+        append("  \"reminderMinute\": ${payload.reminderMinute.coerceIn(0, 59)},\n")
         append("  \"people\": [\n")
         payload.people.forEachIndexed { index, person ->
             val shah = person.birthShahanshahi
@@ -51,23 +78,52 @@ object BirthdayJsonCodec {
         append("}")
     }
 
-    fun decode(raw: String): ZadroozStoragePayload {
-        val parsed = MiniJsonParser(raw).parseValue() as? Map<*, *>
-            ?: throw IllegalArgumentException("Invalid JSON root")
+    fun decode(raw: String): ZadroozStoragePayload = decodeWithReport(raw).payload
+
+    fun decodeWithReport(raw: String): JsonDecodeReport {
+        val parser = MiniJsonParser(raw)
+        val root = parser.parseDocument()
+        val parsed = root as? Map<*, *>
+            ?: throw IllegalArgumentException("Invalid JSON root: expected an object")
+
+        if (!parsed.containsKey("people")) {
+            throw IllegalArgumentException("Missing required 'people' array in JSON")
+        }
+        val rawPeople = parsed["people"] as? List<*>
+            ?: throw IllegalArgumentException("'people' field must be a JSON array")
 
         val themeName = parsed["themeMode"] as? String
         val themeMode = ThemeMode.entries.firstOrNull { it.name == themeName } ?: ThemeMode.DARK
-        val sampleInitialized = (parsed["sampleInitialized"] as? Boolean) ?: true
-        val rawPeople = parsed["people"] as? List<*> ?: emptyList<Any?>()
 
-        val people = rawPeople.mapNotNull { item ->
-            val obj = item as? Map<*, *> ?: return@mapNotNull null
-            val id = (obj["id"] as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val name = (obj["name"] as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val calendarName = parsed["calendarSystem"] as? String
+        val calendarSystem = CalendarYearSystem.entries.firstOrNull { it.name == calendarName }
+            ?: CalendarYearSystem.SHAHANSHAHI
+
+        val sampleInitialized = (parsed["sampleInitialized"] as? Boolean) ?: false
+        val reminderEnabled = (parsed["reminderEnabled"] as? Boolean) ?: false
+        val reminderHour = ((parsed["reminderHour"] as? Number)?.toInt() ?: 9).coerceIn(0, 23)
+        val reminderMinute = ((parsed["reminderMinute"] as? Number)?.toInt() ?: 0).coerceIn(0, 59)
+
+        var skipped = 0
+        val people = mutableListOf<BirthdayPerson>()
+        for (item in rawPeople) {
+            val obj = item as? Map<*, *>
+            if (obj == null) {
+                skipped++
+                continue
+            }
+            val id = (obj["id"] as? String)?.takeIf { it.isNotBlank() }
+            val name = (obj["name"] as? String)?.takeIf { it.isNotBlank() }
             val birthStr = obj["birthGregorian"] as? String
-            val birthDate = birthStr?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                ?: (obj["birthShahanshahi"] as? String)?.let { parseShahanshahiIso(it) }
-                ?: return@mapNotNull null
+            val birthDate = birthStr?.let {
+                runCatching { LocalDate.parse(it) }.getOrNull()
+                    ?.takeIf { d -> ShahanshahiCalendar.isValidGregorianDate(d) }
+            } ?: (obj["birthShahanshahi"] as? String)?.let { parseShahanshahiIso(it) }
+
+            if (id == null || name == null || birthDate == null) {
+                skipped++
+                continue
+            }
 
             val pref = BirthdayCalendarBasis.entries.firstOrNull { it.name == obj["preferredCalendar"] }
                 ?: BirthdayCalendarBasis.SHAHANSHAHI
@@ -78,7 +134,7 @@ object BirthdayJsonCodec {
             val notes = (obj["notes"] as? String).orEmpty()
             val colorIdx = ((obj["avatarColorIndex"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
 
-            BirthdayPerson(
+            people += BirthdayPerson(
                 id = id,
                 name = name,
                 birthGregorian = birthDate,
@@ -90,10 +146,18 @@ object BirthdayJsonCodec {
             )
         }
 
-        return ZadroozStoragePayload(
-            themeMode = themeMode,
-            sampleInitialized = sampleInitialized,
-            people = people
+        return JsonDecodeReport(
+            payload = ZadroozStoragePayload(
+                themeMode = themeMode,
+                calendarSystem = calendarSystem,
+                sampleInitialized = sampleInitialized,
+                reminderEnabled = reminderEnabled,
+                reminderHour = reminderHour,
+                reminderMinute = reminderMinute,
+                people = people
+            ),
+            totalPeopleInFile = rawPeople.size,
+            skippedCount = skipped
         )
     }
 
@@ -103,9 +167,8 @@ object BirthdayJsonCodec {
         val y = parts[0].toIntOrNull() ?: return null
         val m = parts[1].toIntOrNull() ?: return null
         val d = parts[2].toIntOrNull() ?: return null
-        val date = ir.zadrooz.app.calendar.ShahanshahiDate(y, m, d)
         return if (ShahanshahiCalendar.isValidShahanshahiDate(y, m, d)) {
-            ShahanshahiCalendar.toGregorian(date)
+            ShahanshahiCalendar.toGregorian(ShahanshahiDate(y, m, d))
         } else {
             null
         }
@@ -113,12 +176,18 @@ object BirthdayJsonCodec {
 
     private fun escape(text: String): String = buildString(text.length) {
         for (ch in text) {
-            when (ch) {
-                '\\' -> append("\\\\")
-                '"' -> append("\\\"")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
+            when {
+                ch == '\\' -> append("\\\\")
+                ch == '"' -> append("\\\"")
+                ch == '\b' -> append("\\b")
+                ch == '\u000C' -> append("\\f")
+                ch == '\n' -> append("\\n")
+                ch == '\r' -> append("\\r")
+                ch == '\t' -> append("\\t")
+                ch.code < 0x20 -> {
+                    append("\\u")
+                    append(ch.code.toString(16).padStart(4, '0'))
+                }
                 else -> append(ch)
             }
         }
@@ -127,7 +196,16 @@ object BirthdayJsonCodec {
     private class MiniJsonParser(private val src: String) {
         private var pos = 0
 
-        fun parseValue(): Any? {
+        fun parseDocument(): Any? {
+            val value = parseValue()
+            skipWhitespace()
+            if (pos != src.length) {
+                throw IllegalArgumentException("Unexpected trailing character '${src[pos]}' at $pos")
+            }
+            return value
+        }
+
+        private fun parseValue(): Any? {
             skipWhitespace()
             if (pos >= src.length) throw IllegalArgumentException("Unexpected end of JSON")
             return when (src[pos]) {
@@ -159,12 +237,16 @@ object BirthdayJsonCodec {
                 skipWhitespace()
                 if (pos < src.length && src[pos] == ',') {
                     pos++
+                    skipWhitespace()
+                    if (pos >= src.length || src[pos] == '}') {
+                        throw IllegalArgumentException("Trailing comma in object at $pos")
+                    }
                 } else {
                     expect('}')
-                    break
+                    return map
                 }
             }
-            return map
+            throw IllegalArgumentException("Unterminated object")
         }
 
         private fun parseArray(): List<Any?> {
@@ -180,12 +262,16 @@ object BirthdayJsonCodec {
                 skipWhitespace()
                 if (pos < src.length && src[pos] == ',') {
                     pos++
+                    skipWhitespace()
+                    if (pos >= src.length || src[pos] == ']') {
+                        throw IllegalArgumentException("Trailing comma in array at $pos")
+                    }
                 } else {
                     expect(']')
-                    break
+                    return list
                 }
             }
-            return list
+            throw IllegalArgumentException("Unterminated array")
         }
 
         private fun parseString(): String {
@@ -193,9 +279,10 @@ object BirthdayJsonCodec {
             val sb = StringBuilder()
             while (pos < src.length) {
                 val ch = src[pos++]
-                when (ch) {
-                    '"' -> return sb.toString()
-                    '\\' -> {
+                when {
+                    ch == '"' -> return sb.toString()
+                    ch.code < 0x20 -> throw IllegalArgumentException("Unescaped control character 0x${ch.code.toString(16)} at ${pos - 1}")
+                    ch == '\\' -> {
                         if (pos >= src.length) throw IllegalArgumentException("Unterminated escape")
                         when (val esc = src[pos++]) {
                             '"', '\\', '/' -> sb.append(esc)
@@ -205,8 +292,13 @@ object BirthdayJsonCodec {
                             'r' -> sb.append('\r')
                             't' -> sb.append('\t')
                             'u' -> {
+                                if (pos + 4 > src.length) {
+                                    throw IllegalArgumentException("Incomplete unicode escape at $pos")
+                                }
                                 val hex = src.substring(pos, pos + 4)
-                                sb.append(hex.toInt(16).toChar())
+                                val codePoint = hex.toIntOrNull(16)
+                                    ?: throw IllegalArgumentException("Invalid unicode escape \\u$hex")
+                                sb.append(codePoint.toChar())
                                 pos += 4
                             }
                             else -> throw IllegalArgumentException("Invalid escape \\$esc")
@@ -240,20 +332,49 @@ object BirthdayJsonCodec {
 
         private fun parseNumber(): Number {
             val start = pos
-            if (src[pos] == '-') pos++
-            while (pos < src.length && (src[pos].isDigit() || src[pos] in ".eE+-")) {
+            if (src[pos] == '-') {
                 pos++
+                if (pos >= src.length) throw IllegalArgumentException("Incomplete number at $start")
+            }
+            when {
+                src[pos] == '0' -> pos++
+                src[pos] in '1'..'9' -> {
+                    pos++
+                    while (pos < src.length && src[pos] in '0'..'9') pos++
+                }
+                else -> throw IllegalArgumentException("Invalid number at $start")
+            }
+            var isFloating = false
+            if (pos < src.length && src[pos] == '.') {
+                isFloating = true
+                pos++
+                if (pos >= src.length || src[pos] !in '0'..'9') {
+                    throw IllegalArgumentException("Invalid fractional number at $start")
+                }
+                while (pos < src.length && src[pos] in '0'..'9') pos++
+            }
+            if (pos < src.length && (src[pos] == 'e' || src[pos] == 'E')) {
+                isFloating = true
+                pos++
+                if (pos < src.length && (src[pos] == '+' || src[pos] == '-')) pos++
+                if (pos >= src.length || src[pos] !in '0'..'9') {
+                    throw IllegalArgumentException("Invalid exponent in number at $start")
+                }
+                while (pos < src.length && src[pos] in '0'..'9') pos++
             }
             val token = src.substring(start, pos)
-            return if (token.contains('.') || token.contains('e') || token.contains('E')) {
-                token.toDouble()
+            return if (isFloating) {
+                token.toDoubleOrNull() ?: throw IllegalArgumentException("Invalid floating number '$token'")
             } else {
-                token.toLong()
+                token.toLongOrNull() ?: token.toDoubleOrNull()
+                    ?: throw IllegalArgumentException("Invalid integer '$token'")
             }
         }
 
         private fun skipWhitespace() {
-            while (pos < src.length && src[pos].isWhitespace()) pos++
+            while (pos < src.length && (src[pos] == ' ' || src[pos] == '\n' || src[pos] == '\r' || src[pos] == '\t')) {
+                pos++
+            }
         }
 
         private fun expect(expected: Char) {

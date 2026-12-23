@@ -1,5 +1,6 @@
 package ir.zadrooz.app
 
+import ir.zadrooz.app.calendar.CalendarYearSystem
 import ir.zadrooz.app.calendar.PersianFormat
 import ir.zadrooz.app.calendar.ShahanshahiCalendar
 import ir.zadrooz.app.calendar.ShahanshahiDate
@@ -71,8 +72,19 @@ class ShahanshahiCalendarTest {
     }
 
     @Test
-    fun `persian formatter produces shahanshahi digits and month names`() {
-        val formatted = PersianFormat.formatShahanshahi(ShahanshahiDate(2585, 12, 23))
-        assertEquals("۲۳ اسفند ۲۵۸۵", formatted)
+    fun `persian formatter supports both shahanshahi 2585 and solar hijri 1405`() {
+        val date = ShahanshahiDate(2585, 12, 23)
+        assertEquals("۲۳ اسفند ۲۵۸۵", PersianFormat.formatShahanshahi(date, calendarSystem = CalendarYearSystem.SHAHANSHAHI))
+        assertEquals("۲۳ اسفند ۱۴۰۵", PersianFormat.formatShahanshahi(date, calendarSystem = CalendarYearSystem.SOLAR_HIJRI))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `fromGregorian rejects date outside supported range`() {
+        ShahanshahiCalendar.fromGregorian(LocalDate.of(400, 1, 1))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `month name rejects invalid month index`() {
+        PersianFormat.shahanshahiMonthName(13)
     }
 }

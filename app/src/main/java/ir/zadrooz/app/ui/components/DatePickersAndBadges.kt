@@ -38,7 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,10 +48,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ir.zadrooz.app.R
+import ir.zadrooz.app.calendar.CalendarYearSystem
 import ir.zadrooz.app.calendar.PersianFormat
 import ir.zadrooz.app.calendar.ShahanshahiCalendar
 import ir.zadrooz.app.ui.theme.LocalZadroozPalette
@@ -67,8 +70,8 @@ fun ShamsehOrnamentCanvas(
     Canvas(modifier = modifier) {
         val cx = size.width * 0.14f
         val cy = size.height * 0.45f
-        val outerR = size.minDimension * 0.58f
-        val innerR = outerR * 0.45f
+        val outerR = size.minDimension * 0.62f
+        val innerR = outerR * 0.46f
         val rays = 12
         val path = Path()
         for (i in 0 until rays * 2) {
@@ -81,13 +84,19 @@ fun ShamsehOrnamentCanvas(
         path.close()
         drawPath(
             path = path,
-            color = accentColor.copy(alpha = 0.08f)
+            color = accentColor.copy(alpha = 0.10f)
         )
         drawCircle(
-            color = accentColor.copy(alpha = 0.11f),
+            color = accentColor.copy(alpha = 0.14f),
             radius = innerR * 0.85f,
             center = Offset(cx, cy),
             style = Stroke(width = 2.dp.toPx())
+        )
+        drawCircle(
+            color = accentColor.copy(alpha = 0.06f),
+            radius = outerR * 1.15f,
+            center = Offset(cx, cy),
+            style = Stroke(width = 1.dp.toPx())
         )
     }
 }
@@ -114,6 +123,60 @@ fun StatusPill(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
+    }
+}
+
+@Composable
+fun CalendarSystemSegmentedToggle(
+    selectedSystem: CalendarYearSystem,
+    onSelectSystem: (CalendarYearSystem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalZadroozPalette.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = palette.bgCardElevated,
+        border = BorderStroke(1.dp, palette.borderSubtle),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            CalendarYearSystem.entries.forEach { system ->
+                val selected = system == selectedSystem
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) palette.goldContainer else Color.Transparent,
+                    border = if (selected) BorderStroke(1.dp, palette.gold.copy(alpha = 0.7f)) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelectSystem(system) }
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = system.shortLabelFa,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) palette.gold else palette.textSecondary,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = system.exampleRangeFa,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) palette.gold.copy(alpha = 0.85f) else palette.textMuted,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -163,8 +226,8 @@ fun PersonAvatar(
 }
 
 /**
- * Ergonomic interactive date picker supporting both Shahanshahi (e.g. 2585) and Gregorian dates
- * with +/- steppers and 1-tap grid pickers for Year, Month, and Day.
+ * Ergonomic interactive date picker supporting Shahanshahi (2585), Solar Hijri (1405),
+ * and Gregorian dates with +/- steppers and 1-tap grid pickers.
  */
 @Composable
 fun PersianCalendarDateSelector(
@@ -177,13 +240,14 @@ fun PersianCalendarDateSelector(
     maxYear: Int,
     accentColor: Color,
     accentContainer: Color,
+    calendarSystem: CalendarYearSystem = CalendarYearSystem.SHAHANSHAHI,
     onDateChanged: (year: Int, month: Int, day: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalZadroozPalette.current
-    var showYearDialog by remember { mutableStateOf(false) }
-    var showMonthDialog by remember { mutableStateOf(false) }
-    var showDayDialog by remember { mutableStateOf(false) }
+    var showYearDialog by rememberSaveable(title) { mutableStateOf(false) }
+    var showMonthDialog by rememberSaveable(title) { mutableStateOf(false) }
+    var showDayDialog by rememberSaveable(title) { mutableStateOf(false) }
 
     val maxDays = if (isShahanshahi) {
         ShahanshahiCalendar.daysInShahanshahiMonth(year, month)
@@ -203,6 +267,9 @@ fun PersianCalendarDateSelector(
     } else {
         ShahanshahiCalendar.isGregorianLeapYear(year)
     }
+
+    val displayedYear = if (isShahanshahi) calendarSystem.displayYear(year) else year
+    val yearLabel = if (isShahanshahi) calendarSystem.yearFieldLabel() else "سال میلادی"
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -250,17 +317,16 @@ fun PersianCalendarDateSelector(
                     modifier = Modifier.weight(1.3f)
                 )
                 DateFieldBox(
-                    label = if (isShahanshahi) "سال شاهنشاهی" else "سال میلادی",
-                    valueText = PersianFormat.toPersianDigits(year),
+                    label = yearLabel,
+                    valueText = PersianFormat.toPersianDigits(displayedYear),
                     accentColor = accentColor,
                     onClick = { showYearDialog = true },
                     modifier = Modifier.weight(1.2f)
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            // Quick +/- steppers for fast year & day exploration
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -304,9 +370,12 @@ fun PersianCalendarDateSelector(
 
     if (showYearDialog) {
         YearGridDialog(
-            title = if (isShahanshahi) "انتخاب سال شاهنشاهی" else "انتخاب سال میلادی",
+            title = "انتخاب $yearLabel",
             years = (maxYear downTo minYear).toList(),
             selectedYear = year,
+            formatYear = { yr ->
+                PersianFormat.toPersianDigits(if (isShahanshahi) calendarSystem.displayYear(yr) else yr)
+            },
             accentColor = accentColor,
             onDismiss = { showYearDialog = false },
             onSelect = { chosen ->
@@ -366,6 +435,7 @@ private fun DateFieldBox(
     val palette = LocalZadroozPalette.current
     Surface(
         modifier = modifier
+            .heightIn(min = 56.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(12.dp),
@@ -374,7 +444,8 @@ private fun DateFieldBox(
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Text(
                 text = label,
@@ -415,27 +486,26 @@ private fun StepperMiniControl(
             style = MaterialTheme.typography.labelMedium,
             color = palette.textMuted
         )
-        Spacer(modifier = Modifier.width(4.dp))
         IconButton(
             onClick = onDecrement,
-            modifier = Modifier.size(30.dp)
+            modifier = Modifier.size(48.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Remove,
                 contentDescription = "کم کردن $label",
                 tint = palette.textSecondary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
         IconButton(
             onClick = onIncrement,
-            modifier = Modifier.size(30.dp)
+            modifier = Modifier.size(48.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Add,
                 contentDescription = "افزودن $label",
                 tint = palette.textSecondary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
     }
@@ -446,6 +516,7 @@ private fun YearGridDialog(
     title: String,
     years: List<Int>,
     selectedYear: Int,
+    formatYear: (Int) -> String,
     accentColor: Color,
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit
@@ -472,23 +543,26 @@ private fun YearGridDialog(
                         color = if (selected) accentColor else palette.bgCardElevated,
                         border = BorderStroke(1.dp, if (selected) accentColor else palette.borderSubtle),
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onSelect(yr) }
                     ) {
-                        Text(
-                            text = PersianFormat.toPersianDigits(yr),
-                            color = if (selected) Color(0xFF081018) else palette.textPrimary,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 10.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = formatYear(yr),
+                                color = if (selected) Color(0xFF081018) else palette.textPrimary,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 10.dp)
+                            )
+                        }
                     }
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("بستن", color = accentColor)
+                Text(stringResource(R.string.action_close), color = accentColor)
             }
         }
     )
@@ -526,25 +600,28 @@ private fun MonthGridDialog(
                         border = BorderStroke(1.dp, if (selected) accentColor else palette.borderSubtle),
                         modifier = Modifier
                             .fillMaxWidth(0.30f)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onSelect(m) }
                     ) {
-                        Text(
-                            text = name,
-                            color = if (selected) Color(0xFF081018) else palette.textPrimary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = name,
+                                color = if (selected) Color(0xFF081018) else palette.textPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp)
+                            )
+                        }
                     }
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("بستن", color = accentColor)
+                Text(stringResource(R.string.action_close), color = accentColor)
             }
         }
     )
@@ -580,23 +657,26 @@ private fun DayGridDialog(
                         color = if (selected) accentColor else palette.bgCardElevated,
                         border = BorderStroke(1.dp, if (selected) accentColor else palette.borderSubtle),
                         modifier = Modifier
+                            .heightIn(min = 44.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onSelect(d) }
                     ) {
-                        Text(
-                            text = PersianFormat.toPersianDigits(d),
-                            color = if (selected) Color(0xFF081018) else palette.textPrimary,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = PersianFormat.toPersianDigits(d),
+                                color = if (selected) Color(0xFF081018) else palette.textPrimary,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
                     }
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("بستن", color = accentColor)
+                Text(stringResource(R.string.action_close), color = accentColor)
             }
         }
     )
