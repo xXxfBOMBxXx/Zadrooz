@@ -1,0 +1,20 @@
+name: Publish signed v1.1.0 (temporary)
+on:
+  push:
+    branches: [ publish-v1.1.0-temp ]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "684ef5f339f4f6550ea2340d7ed29ef4d513ba0967868ed347abe0719ad52b7e  Zadrooz-v1.1.0.apk" | sha256sum -c -
+          "$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner" verify Zadrooz-v1.1.0.apk
+          gh release upload v1.1.0 Zadrooz-v1.1.0.apk --clobber
+          gh release edit v1.1.0 --notes-file release-notes.md
+          gh release delete-asset v1.1.0 Zadrooz-v1.1.0-b3.apk --yes
