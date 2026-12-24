@@ -59,6 +59,14 @@ jobs:
             echo "signed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Require signing secrets for releases
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        run: |
+          if [ -z "$KEYSTORE_PATH" ]; then
+            echo "::error::KEYSTORE_BASE64 is not set. Add the signing secrets before releasing."
+            exit 1
+          fi
+
       - name: Run unit tests and build Release APK
         env:
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
@@ -78,6 +86,14 @@ jobs:
             echo "No release APK found!" >&2
             exit 1
           fi
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)/apksigner"
+          if ! "$APKSIGNER" verify "$APK_PATH"; then
+            if [[ "$GITHUB_REF" == refs/tags/v* || "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+              echo "::error::APK is not signed; refusing to release it."
+              exit 1
+            fi
+            echo "::warning::APK is unsigned and cannot be installed."
+          fi
           cp "$APK_PATH" "Zadrooz-v${{ steps.version.outputs.name }}.apk"
           echo "APK_FILE=Zadrooz-v${{ steps.version.outputs.name }}.apk" >> "$GITHUB_ENV"
 
@@ -96,6 +112,10 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             TAG="v${{ steps.version.outputs.name }}"
           fi
-          gh release create "$TAG" "${{ env.APK_FILE }}" \
-            --title "Zadrooz $TAG" \
-            --notes "Automated release APK build and unit test verification from commit ${{ github.sha }}."
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "${{ env.APK_FILE }}" --clobber
+          else
+            gh release create "$TAG" "${{ env.APK_FILE }}" \
+              --title "Zadrooz $TAG" \
+              --notes "Automated release APK build and unit test verification from commit ${{ github.sha }}."
+          fi
